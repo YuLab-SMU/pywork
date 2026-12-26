@@ -174,7 +174,7 @@ schema <- pywork::pywork_schema(
   "device": "cpu|cuda",
   "params": {"…": "…"},
   "inputs": {"data_h5ad": {"path": "inputs/data.h5ad", "sha256": "…",
-                           "n_obs": 0, "n_vars": 0}},
+                           "n_rows": 0, "n_cols": 0}},
   "spatial": null,
   "outputs": [{"name": "latent", "path": "artifacts/latent.csv.gz",
                "kind": "reduced_dim", "id_file": "latent.ids",
@@ -189,6 +189,11 @@ When a parameter has a computed default (e.g. `epochs = NULL` → scvi-tools
 heuristic), the manifest should record the resolved value or an explicit
 sentinel (`"heuristic"`) — never silently echo the request. This is what
 makes cross-engine parity checks meaningful.
+
+**`inputs.*.n_rows`/`n_cols` (or legacy `n_obs`/`n_vars`)** describe the
+file's own dimensions in its own orientation — for an AnnData h5ad that
+is obs x vars; for a genes x cells CSV it is genes x cells. They are
+provenance for audit, not a contract claim the validator enforces.
 
 ## 5. Environments
 

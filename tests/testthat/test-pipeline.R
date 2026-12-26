@@ -51,6 +51,20 @@ test_that("pywork_run surfaces failure reason on bad exit", {
     expect_match(err, "exit 3|status: failed")
 })
 
+test_that("pywork_read_table handles sep and named id_col", {
+    skip_on_cran()
+    f <- tempfile(fileext = ".txt")
+    writeLines(c("id_cp_interaction\tgene_a\tA|B",
+                 "CPI-001\tHGF\t0.1",
+                 "CPI-002\tMET\t0.2"), f)
+    df <- pywork_read_table(f, sep = "\t", id_col = "id_cp_interaction")
+    expect_equal(rownames(df), c("CPI-001", "CPI-002"))
+    expect_equal(colnames(df), c("gene_a", "A|B"))
+    # id_col = NULL keeps every column
+    df2 <- pywork_read_table(f, sep = "\t", id_col = NULL)
+    expect_true("id_cp_interaction" %in% colnames(df2))
+})
+
 test_that("pywork_failure_reason works on job dir", {
     skip_on_cran()
     jd <- tempfile("pywork-reason-")

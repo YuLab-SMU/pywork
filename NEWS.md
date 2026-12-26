@@ -1,3 +1,12 @@
+# pywork 0.1.0.009
+
+* `pywork_read_table()`/`pywork_read_matrix()` generalized after the
+  third adapter (CellPhoneDB): `sep` for TSV/other delimited artifacts
+  and `id_col` for named ID columns (`1` default, name, or `NULL`).
+* docs/adapters.md: `inputs.*` dims clarified as file-orientation
+  provenance (`n_rows`/`n_cols`, `n_obs`/`n_vars` legacy aliases), and
+  the ID-less output path documented.
+
 # pywork 0.1.0.008
 
 * docs/adapters.md: third reference adapter (sclet CellPhoneDB) added;

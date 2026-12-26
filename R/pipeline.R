@@ -89,18 +89,26 @@ pywork_failure_reason <- function(job, tail = 20L) {
 
 #' Read a tabular artifact produced by a pywork job
 #'
-#' Thin wrapper over `read.csv` for `csv`/`csv.gz` artifacts (other formats
-#' — parquet, h5ad — are read with their own packages): first column
-#' becomes row names, column names are preserved verbatim. When `ids` is
-#' given the table is re-indexed to that ID order — the job contract has
-#' already validated the ID set, so a mismatch here means adapter bug.
+#' Thin wrapper over `read.csv`/`read.delim` for delimited text artifacts
+#' (`csv`/`csv.gz`/`tsv`/`txt`). `id_col` picks which column becomes the
+#' row names: `1` (default) = first column, a column name, or `NULL` to
+#' keep every column as data. Other formats — parquet, h5ad — are read
+#' with their own packages.
+#'
+#' When `ids` is given the table is re-indexed to that ID order — the job
+#' contract has already validated the ID set, so a mismatch here means
+#' adapter bug.
 #'
 #' @param path Artifact path (e.g. `res$artifacts$latent`).
 #' @param ids Optional character vector to re-index rows to.
-#' @return data.frame with row names = IDs.
+#' @param sep Field separator (default `","`; use `"\\t"` for TSV).
+#' @param id_col Column used as row names: `1` (default), a column name,
+#'   or `NULL` for no row names.
+#' @return data.frame with row names = IDs (unless `id_col = NULL`).
 #' @export
-pywork_read_table <- function(path, ids = NULL) {
-    df <- utils::read.csv(path, row.names = 1, check.names = FALSE)
+pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
+    rn <- if (is.null(id_col)) NULL else id_col
+    df <- utils::read.csv(path, row.names = rn, check.names = FALSE, sep = sep)
     if (!is.null(ids)) {
         missing <- setdiff(ids, rownames(df))
         if (length(missing)) {
@@ -118,6 +126,6 @@ pywork_read_table <- function(path, ids = NULL) {
 #' @inheritParams pywork_read_table
 #' @return matrix with row names = IDs, column names preserved.
 #' @export
-pywork_read_matrix <- function(path, ids = NULL) {
-    as.matrix(pywork_read_table(path, ids = ids))
+pywork_read_matrix <- function(path, ids = NULL, sep = ",", id_col = 1) {
+    as.matrix(pywork_read_table(path, ids = ids, sep = sep, id_col = id_col))
 }
