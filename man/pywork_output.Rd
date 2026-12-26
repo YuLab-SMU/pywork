@@ -7,7 +7,7 @@
 pywork_output(
   path,
   format = NULL,
-  ids = c(NULL, "input", "self"),
+  ids = NULL,
   id_col = NULL,
   min_rows = NULL,
   n_cols = NULL

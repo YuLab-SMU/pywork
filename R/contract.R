@@ -43,7 +43,7 @@ pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
 #' @param n_cols Exact number of value columns required (excluding IDs).
 #' @return List describing one expected output.
 #' @export
-pywork_output <- function(path, format = NULL, ids = c(NULL, "input", "self"),
+pywork_output <- function(path, format = NULL, ids = NULL,
                           id_col = NULL, min_rows = NULL, n_cols = NULL) {
     if (!is.character(path) || length(path) != 1L || !nzchar(path)) {
         stop("pywork_output: 'path' must be a non-empty character(1)",
@@ -63,6 +63,21 @@ pywork_output <- function(path, format = NULL, ids = c(NULL, "input", "self"),
     if (!is.null(n_cols)) desc$n_cols <- as.integer(n_cols)
     class(desc) <- "pywork_output_desc"
     desc
+}
+
+# Stable composite hash of a directory: sorted "relpath:sha256\n" lines,
+# identical to pywork.manifest.sha256_path() on the Python side.
+.pywork_dir_sha256 <- function(dir) {
+    files <- sort(list.files(dir, recursive = TRUE, full.names = FALSE))
+    lines <- if (length(files)) {
+        hashes <- vapply(file.path(dir, files),
+                         function(f) unname(digest::digest(file = f,
+                                                           algo = "sha256")),
+                         character(1))
+        paste0(paste0(gsub("\\\\", "/", files), ":", hashes), collapse = "\n")
+    } else ""
+    unname(digest::digest(object = paste0(lines, "\n"), algo = "sha256",
+                          serialize = FALSE))
 }
 
 .pywork_fwd <- function(p) gsub("\\\\", "/", as.character(p))
@@ -95,6 +110,11 @@ pywork_output <- function(path, format = NULL, ids = c(NULL, "input", "self"),
 #' @param seed Numeric seed passed as `job.seed`.
 #' @param packages Character vector of Python package names whose versions
 #'   are recorded in the manifest (discovered by the runner).
+#' @param env_verify Character vector of Python modules that must import in
+#'   the job's interpreter before `run(job)` starts. The runner records each
+#'   module's version in `manifest$env$modules`, so a broken environment
+#'   fails immediately with a clear message and every job carries its
+#'   environment fingerprint.
 #' @param root Job directory containing the written inputs; defaults to
 #'   `getwd()`. Used to resolve relative input paths and sha256 computation.
 #' @return Object of class `"pywork_contract"`.
@@ -104,7 +124,7 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
                             spatial = NULL, adapter = NULL,
                             adapter_version = NULL, device = "cpu",
                             seed = NULL, packages = character(),
-                            root = NULL) {
+                            env_verify = character(), root = NULL) {
     root <- root %||% getwd()
     root <- normalizePath(root, mustWork = FALSE)
     if (!is.character(entry) || length(entry) != 1L || !nzchar(entry)) {
@@ -139,7 +159,8 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
                  call. = FALSE)
         }
         if (!is.null(d$sha256)) {
-            d$sha256 <- unname(digest::digest(file = p, algo = "sha256"))
+            d$sha256 <- if (dir.exists(p)) .pywork_dir_sha256(p) else
+                unname(digest::digest(file = p, algo = "sha256"))
         }
         d
     })
@@ -197,7 +218,10 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
         input_ids_path = input_ids_path,
         input_ids_count = id_count,
         spatial = sp,
-        packages = as.character(packages)
+        packages = as.list(as.character(packages)),
+        # Always JSON arrays, even for length 1 (auto_unbox would turn a
+        # single module name into a scalar string, iterated char-by-char).
+        env_verify = as.list(as.character(env_verify))
     )
     class(ct) <- "pywork_contract"
     ct
@@ -377,6 +401,17 @@ pywork_contract_write <- function(contract, jobdir) {
                      "' declares self IDs but they are missing or duplicated",
                      call. = FALSE)
             }
+        }
+    }
+
+    # Environment gate: manifest must record every declared module.
+    want_mods <- contract$env_verify
+    if (length(want_mods)) {
+        got_mods <- names(manifest$env$modules %||% list())
+        missing_mods <- setdiff(as.character(want_mods), got_mods)
+        if (length(missing_mods)) {
+            stop("pywork contract: manifest missing env_verify modules: ",
+                 paste(missing_mods, collapse = ", "), call. = FALSE)
         }
     }
 

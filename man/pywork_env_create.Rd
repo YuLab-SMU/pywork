@@ -9,27 +9,39 @@ pywork_env_create(
   packages = character(),
   python = "3.12",
   path = NULL,
-  quiet = FALSE
+  quiet = FALSE,
+  lock = NULL,
+  verify = character()
 )
 }
 \arguments{
 \item{name}{Environment name (directory under env root).}
 
 \item{packages}{Character vector of pip requirements (e.g.
-`c("anndata", "scanpy")`, version specifiers allowed).}
+`c("anndata", "scanpy")`, version specifiers allowed). Mutually exclusive
+with `lock`.}
 
 \item{python}{Python version spec for uv (e.g. `"3.12"`) or a path to an
-existing interpreter. Passed to `uv venv --python`.}
+existing interpreter. Passed to `uv venv --python`; ignored when
+recreating an env whose `pywork-env.json` pins an interpreter path.}
 
 \item{path}{Optional explicit env directory (overrides `name` location).}
 
 \item{quiet}{Suppress uv output.}
+
+\item{lock}{Path to a requirements/lock file, or a character vector of
+exact requirement lines. When given, `packages` must be empty.}
+
+\item{verify}{Character vector of Python module names checked by
+[pywork_env_verify()] after installation; a failed import stops with an
+error instead of leaving a seemingly built but broken environment.}
 }
 \value{
 The env directory path, invisibly.
 }
 \description{
-Builds a venv under `pywork_env_root()` and installs `packages` with
-`uv pip`. The result is a plain env directory usable as `env` in
-[pywork_submit()] / adapters. uv must be on PATH (`Sys.which("uv")`).
+Builds a venv under `pywork_env_root()` and installs packages either from
+`packages` (version specifiers allowed) or from an exact `lock` file
+produced by [pywork_env_lock()] / shipped by a method package. Optionally
+verifies that `verify` modules import before declaring success.
 }

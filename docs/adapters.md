@@ -77,6 +77,32 @@ e.g. CellPhoneDB's `id_cp_interaction`), no input ID comparison;
 `pywork_input(path, sha256 = TRUE, dims = NULL)` describes an input; the
 runner verifies every declared input's SHA-256 before calling `run(job)`.
 
+### Environment recipes and gates
+
+Ship an exact `pywork-env.lock` with your method package so users do not
+have to guess version combinations:
+
+```r
+# once, by the method package author, from a working environment:
+pywork::pywork_env_lock("/path/to/working/env",
+                        path = "inst/env/my_method.lock")
+
+# on a user's machine:
+pywork::pywork_env_create("my_method",
+                          lock = system.file("env", "my_method.lock",
+                                             package = "yourpkg"),
+                          python = "3.12",
+                          verify = c("anndata", "my_method_module"))
+```
+
+`pywork_env_verify(env, modules)` checks real `importlib.import_module()`
+with cleaned library variables; `pywork_env_create(..., verify = ...)`
+calls it before declaring success. On the contract side,
+`pywork_contract(..., env_verify = c("my_method_module"))` makes the runner
+gate `run(job)` on those imports and record `manifest$env` (python version,
+platform, executable, module versions). `pywork_validate_manifest()`
+verifies the manifest carries every declared module.
+
 Compatibility: all v1 APIs (`pywork_schema()`, `pywork_run()`,
 `pywork.cli`/`pywork.manifest`, `.ids` sidecars) remain intact and tested;
 v2 is auto-detected by the presence of `contract.json` with

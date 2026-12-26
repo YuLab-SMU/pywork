@@ -144,6 +144,70 @@ test_that("v2 contract constructors validate their arguments", {
     expect_identical(pywork_output("artifacts/x.csv.gz")$format, "csv")
 })
 
+test_that("v2 directory inputs use composite SHA-256 and detect tampering", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    d <- file.path(x$root, "inputs", "mtx")
+    dir.create(d, recursive = TRUE)
+    writeLines(c("%%MatrixMarket matrix coordinate real general", "2 2 2",
+                 "1 1 1", "2 2 2"), file.path(d, "matrix.mtx"))
+    writeLines(c("g1", "g2"), file.path(d, "features.tsv"))
+    script <- tempfile("dir-adapter-", fileext = ".py")
+    writeLines(c("def run(job):",
+                 "    from pathlib import Path",
+                 "    p = Path('artifacts/out.csv')",
+                 "    p.parent.mkdir(exist_ok=True)",
+                 "    p.write_text('V1,V2\\n1,2\\n')",
+                 "    return {'out': p}"), script)
+    ct <- pywork_contract(
+        entry = paste0(script, ":run"),
+        inputs = list(counts = "inputs/mtx"),
+        outputs = list(out = pywork_output("artifacts/out.csv", min_rows = 1)),
+        adapter = "dir-input", root = x$root)
+    res <- pywork_run_contract(ct, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_true(nzchar(res$manifest$inputs$counts$sha256))
+
+    # Build a second contract on the original files, then tamper before submit
+    x2 <- .make_matrix_inputs()
+    d2 <- file.path(x2$root, "inputs", "mtx")
+    dir.create(d2, recursive = TRUE)
+    file.copy(list.files(d, full.names = TRUE), d2)
+    line <- readLines(file.path(d2, "features.tsv"))
+    ct2 <- pywork_contract(
+        entry = paste0(script, ":run"),
+        inputs = list(counts = "inputs/mtx"),
+        outputs = list(out = pywork_output("artifacts/out.csv", min_rows = 1)),
+        adapter = "dir-input", root = x2$root)
+    writeLines(c(line[1], "G2_TAMPERED"), file.path(d2, "features.tsv"))
+    expect_error(pywork_run_contract(ct2, jobdir = x2$root), "sha256 mismatch")
+})
+
+test_that("v2 env_verify gates execution and records environment fingerprint", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
+        input_ids = x$ids, env_verify = c("json", "csv"), root = x$root)
+    res <- pywork_run_contract(ct, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_true(all(c("json", "csv") %in% names(res$manifest$env$modules)))
+    expect_true(nzchar(res$manifest$env$python))
+
+    # A missing module fails immediately with a clear message
+    x2 <- .make_matrix_inputs()
+    ct2 <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
+        input_ids = x2$ids, env_verify = "no_such_module_xyz_999", root = x2$root)
+    expect_error(pywork_run_contract(ct2, jobdir = x2$root), "ended 'failed'")
+    expect_match(paste(readLines(file.path(x2$root, "logs", "stderr.log")),
+                       collapse = "\n"), "env_verify.*no_such_module_xyz_999")
+})
+
 test_that("v2 supports fire-and-forget submit + attach + collect", {
     skip_on_cran()
     x <- .make_matrix_inputs()

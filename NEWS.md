@@ -1,3 +1,19 @@
+# pywork 0.1.0.016
+
+* v2 contracts support directory inputs (e.g. 10x / CellPhoneDB mtx
+  directories) with a stable composite SHA-256 verified identically on the
+  R and Python sides; fixed `pywork_output()` default `ids = NULL` (a
+  `match.arg` default previously inferred `ids = "input"` when omitted).
+
+# pywork 0.1.0.015
+
+* Environment recipes and gates: `pywork_env_lock()` exports exact `==`
+  pins to a shippable `pywork-env.lock`; `pywork_env_create(lock =,
+  verify =)` recreates from a lock and verifies real module imports with
+  `pywork_env_verify()` (pip install success is not proof an env works);
+  `pywork_contract(env_verify =)` gates v2 jobs on imports and records
+  `manifest$env` (python version, platform, module versions).
+
 # pywork 0.1.0.014
 
 * All three sclet adapters (scVI, cell2location, CellPhoneDB) migrated to

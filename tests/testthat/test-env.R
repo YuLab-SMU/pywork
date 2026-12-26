@@ -34,3 +34,40 @@ test_that("pywork_env_create builds a uv venv resolvable by pywork_python", {
     # a bare python path is accepted too
     expect_identical(pywork_python(resolved), resolved)
 })
+
+test_that("env lock roundtrip recreates exact pins and verify checks imports", {
+    py <- Sys.which("python3")
+    skip_if(!nzchar(py), "no python3")
+    old <- options(pywork.env_root = tempfile("pywork-envs-lock"))
+    on.exit(options(old), add = TRUE)
+
+    # Build an env with one tiny pure-python package, export its exact pins.
+    base_dir <- pywork_env_create("pw-base", packages = "six",
+                                  python = py, quiet = TRUE)
+    lf <- pywork_env_lock(base_dir, quiet = TRUE)
+    expect_true(file.exists(lf))
+    expect_true(any(grepl("six==", readLines(lf, warn = FALSE))))
+    expect_true(grepl("# python=", readLines(lf, warn = FALSE)[2]))
+
+    # Recreate from that lock (header comments ignored) + import check.
+    d2 <- pywork_env_create("pw-clone", lock = lf, python = py,
+                            verify = c("sys", "json", "six"), quiet = TRUE)
+    expect_true(file.exists(file.path(d2, "pywork-env.json")))
+    expect_true(file.exists(file.path(d2, "pywork-env.lock")))
+    meta <- pywork:::.pywork_read_json(file.path(d2, "pywork-env.json"))
+    expect_identical(meta$lock, "pywork-env.lock")
+    expect_identical(as.character(meta$verified_modules), c("sys", "json", "six"))
+    expect_true(nzchar(meta$python_version))
+
+    # verify() reports failures rather than crashing
+    bad <- pywork_env_verify(d2, c("json", "no_such_module_xyz_999"))
+    expect_false(bad$ok)
+    expect_identical(bad$failed, "no_such_module_xyz_999")
+    expect_true(grepl("no_such_module_xyz_999", bad$message))
+    good <- pywork_env_verify(d2, c("sys", "json"))
+    expect_true(good$ok)
+    expect_length(good$failed, 0)
+
+    # lock and packages are mutually exclusive
+    expect_error(pywork_env_create("pw-bad", lock = lf, packages = "six"))
+})

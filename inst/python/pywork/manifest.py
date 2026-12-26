@@ -35,6 +35,20 @@ def sha256_file(path, chunk=1 << 20):
     return h.hexdigest()
 
 
+def sha256_path(path):
+    """SHA-256 of a file, or a stable composite hash of a directory's files."""
+    p = Path(path)
+    if p.is_file():
+        return sha256_file(p)
+    if not p.is_dir():
+        raise FileNotFoundError(f"sha256_path: not found: {p}")
+    h = hashlib.sha256()
+    for f in sorted(x for x in p.rglob("*") if x.is_file()):
+        rel = f.relative_to(p).as_posix()
+        h.update(f"{rel}:{sha256_file(f)}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
 def rel_path(path):
     """Path relative to the job dir (cwd); falls back to absolute."""
     try:

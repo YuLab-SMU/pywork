@@ -17,6 +17,7 @@ pywork_contract(
   device = "cpu",
   seed = NULL,
   packages = character(),
+  env_verify = character(),
   root = NULL
 )
 }
@@ -52,6 +53,12 @@ to `root`. Mutually exclusive with a mismatching `input_ids`.}
 
 \item{packages}{Character vector of Python package names whose versions
 are recorded in the manifest (discovered by the runner).}
+
+\item{env_verify}{Character vector of Python modules that must import in
+the job's interpreter before `run(job)` starts. The runner records each
+module's version in `manifest$env$modules`, so a broken environment
+fails immediately with a clear message and every job carries its
+environment fingerprint.}
 
 \item{root}{Job directory containing the written inputs; defaults to
 `getwd()`. Used to resolve relative input paths and sha256 computation.}

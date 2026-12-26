@@ -129,6 +129,20 @@ POSIX, `Scripts/python.exe` on Windows). On Windows cancelling a job is a
 hard terminate - Windows has no SIGINT delivery to another process - so
 the graceful KeyboardInterrupt path is POSIX-only.
 
+## Environments and reproducible recipes
+
+`pywork_env_create()` builds a uv venv; `pywork_env_lock()` exports exact
+`==` pins to `pywork-env.lock` (a requirements file you can ship inside a
+method package, e.g. `inst/env/<method>.lock`), and `pywork_env_create(
+name, lock = <path>, verify = c("scvi", "scanpy"))` recreates it and
+verifies that key modules actually **import** — `pip install` succeeding is
+not proof an environment works.
+
+Every v2 contract can declare `env_verify = c(...)`: the runner imports
+those modules before calling `run(job)` and records the Python version,
+platform and module versions in `manifest$env`, so a broken environment
+fails immediately and every job carries its environment fingerprint.
+
 ## Environments
 
 `env` accepts a python path, an env directory, or a pywork-managed env.

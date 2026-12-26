@@ -34,7 +34,7 @@ import sys
 import time
 from pathlib import Path
 
-from pywork.manifest import sha256_file, write_manifest
+from pywork.manifest import sha256_path, write_manifest
 
 
 class Job:
@@ -237,7 +237,7 @@ def main():
         if not p.exists():
             raise SystemExit(f"declared input '{name}' missing: {p}")
         want = desc.get("sha256")
-        if want and sha256_file(p) != want:
+        if want and sha256_path(p) != want:
             raise SystemExit(f"declared input '{name}' sha256 mismatch: {p}")
     t_load = time.time() - t_start
 
@@ -254,6 +254,22 @@ def main():
             raise SystemExit("input_ids count mismatch")
 
     job = Job(contract, input_ids, jobdir)
+    # Environment gate: verify declared modules import in THIS interpreter
+    # before an expensive method starts (pip install success is not proof).
+    env_report = {
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "executable": sys.executable,
+        "modules": {},
+    }
+    for mod in contract.get("env_verify", []) or []:
+        try:
+            m = importlib.import_module(mod)
+            env_report["modules"][mod] = getattr(m, "__version__", "ok")
+        except Exception as e:
+            raise SystemExit(
+                f"env_verify: module '{mod}' cannot be imported in "
+                f"{sys.executable}: {type(e).__name__}: {e}")
     run = load_entry(contract["entry"])
     t0 = time.time()
     produced = run(job)
@@ -328,7 +344,7 @@ def main():
                  "write_s": round(t_write, 3),
                  "total_s": round(time.time() - t_start, 3)},
         job_id=contract["job_id"],
-        extra={"contract_version": 2},
+        extra={"contract_version": 2, "env": env_report},
     )
     print("JOB_DONE", json.dumps({k: v["dims"] for k, v in
                                   zip(outputs_spec, manifest_outputs)}))
