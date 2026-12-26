@@ -1,3 +1,9 @@
+# pywork 0.1.0.003
+
+* `epochs = NULL` default now omits `--epochs` so scvi-tools' own
+  max_epochs heuristic applies — identical to sclet's basilisk
+  RunIntegration path (parity requirement for the pywork engine).
+
 # pywork 0.1.0.002
 
 * P1: `detach = TRUE` default — jobs survive R session exit/R kill;

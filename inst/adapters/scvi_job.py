@@ -45,7 +45,8 @@ def main():
     ap.add_argument("--out", required=True, help="latent csv.gz path")
     ap.add_argument("--ids", required=True, help="latent .ids path")
     ap.add_argument("--manifest", required=True)
-    ap.add_argument("--epochs", type=int, default=200)
+    ap.add_argument("--epochs", type=int, default=None,
+                    help="max_epochs; omit to use scvi-tools' heuristic")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -76,7 +77,11 @@ def main():
     t0 = time.time()
     SCVI.setup_anndata(adata, batch_key=a.batch_key)
     model = SCVI(adata)
-    model.train(max_epochs=a.epochs, accelerator=a.device)
+    # max_epochs=None -> scvi-tools heuristic, identical to sclet's basilisk path
+    train_kwargs = {"accelerator": a.device}
+    if a.epochs is not None:
+        train_kwargs["max_epochs"] = a.epochs
+    model.train(**train_kwargs)
     t_train = time.time() - t0
 
     lat = model.get_latent_representation()  # cells x latent_dim, obs order
@@ -97,7 +102,7 @@ def main():
         "python": sys.version.split()[0],
         "packages": {"scvi": scvi_ver, "pytorch_lightning": pl.__version__},
         "device": a.device,
-        "params": {"epochs": a.epochs, "seed": a.seed,
+        "params": {"epochs": a.epochs if a.epochs is not None else "heuristic", "seed": a.seed,
                    "batch_key": a.batch_key},
         "inputs": {
             "h5ad": {"path": rel(a.data),

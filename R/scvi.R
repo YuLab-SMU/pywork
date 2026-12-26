@@ -12,8 +12,9 @@
 #' @param env Environment spec for [pywork_python()] — e.g. `"sclet_gpu_env"`
 #'   for CUDA or `"sclet_scvi_env"` for CPU. Required: pywork does not guess
 #'   a Python environment.
-#' @param epochs,max_epochs scVI training epochs (default 200, matching
-#'   scvi-tools default).
+#' @param epochs scVI max_epochs. `NULL` (default) omits the argument so
+#'   scvi-tools applies its own heuristic — identical to sclet's basilisk
+#'   `RunIntegration()` path, which is what makes the two engines comparable.
 #' @param device `"cpu"` or `"cuda"`; passed to lightning accelerator.
 #'   Device selection is explicit — no silent fallback.
 #' @param seed Integer seed for `pytorch_lightning::seed_everything`.
@@ -28,7 +29,7 @@
 #'   `pywork_job` handle instead.
 #' @export
 pywork_run_scvi <- function(sce, batch, features = NULL,
-                            env = NULL, epochs = 200L, device = c("cpu", "cuda"),
+                            env = NULL, epochs = NULL, device = c("cpu", "cuda"),
                             seed = 1L, name = "scVI", wait = TRUE,
                             schema = NULL, ...) {
     device <- match.arg(device)
@@ -94,12 +95,12 @@ pywork_run_scvi <- function(sce, batch, features = NULL,
               "--out", "artifacts/latent.csv.gz",
               "--ids", "artifacts/latent.ids",
               "--manifest", "manifest.json",
-              "--epochs", as.character(epochs),
               "--device", device,
               "--seed", as.character(seed))
+    if (!is.null(epochs)) args <- c(args, "--epochs", as.character(epochs))
 
     job <- pywork_submit(script, args = args, env = env,
-                         params = list(adapter = "scvi", epochs = epochs,
+                         params = list(adapter = "scvi", epochs = epochs %||% "heuristic",
                                        device = device, seed = seed,
                                        batch = batch, n_features = length(features)),
                          jobdir = jobdir, ...)
