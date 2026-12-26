@@ -6,17 +6,12 @@ resolution, and — since 0.1.0.006 — a one-call pipeline API that removes
 most of the boilerplate. **Adapters live in downstream packages** — the
 package that owns the method ships its own R function and Python script.
 
-Reference implementations (in sclet):
-
-- `sclet:::sclet_pywork_run_scvi` + `inst/adapters/scvi_job.py`
-  (single-cell; h5ad in / latent csv.gz out)
-- `sclet:::sclet_pywork_run_c2l` + `inst/adapters/c2l_job.py`
-  (spatial deconvolution; two h5ad inputs / abundance table out —
-  first table output and first multi-hour GPU job)
-- `sclet:::sclet_pywork_cpidb` + `inst/adapters/cpidb_job.py`
-  (CellPhoneDB; CSV inputs / interaction tables out — first adapter
-  whose outputs carry NO row IDs, exercising the `id_file = NULL`
-  contract path)
+Reference implementations (in sclet, all contract v2):
+`sclet:::sclet_pywork_run_scvi` + `inst/adapters/scvi_v2.py` (matrix + input IDs),
+`sclet:::sclet_pywork_run_c2l` + `inst/adapters/c2l_v2.py` (two h5ad inputs,
+DataFrame output + spot IDs), `sclet:::sclet_pywork_cpidb` +
+`inst/adapters/cpidb_v2.py` (passthrough to a third-party CLI, `ids = NULL`
+outputs). The v1 `*_job.py` scripts remain in sclet for reference.
 
 ## 0. Recommended: single-source contract + generic runner (`contract_version = 2`)
 

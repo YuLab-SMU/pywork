@@ -1,3 +1,8 @@
+# pywork 0.1.0.014
+
+* All three sclet adapters (scVI, cell2location, CellPhoneDB) migrated to
+  contract v2 and smoke-verified; docs/adapters.md reference list updated.
+
 # pywork 0.1.0.013
 
 * Contract v2 (single-source `contract.json` + generic `pywork.runner`):
