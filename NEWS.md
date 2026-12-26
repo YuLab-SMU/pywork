@@ -1,4 +1,14 @@
-# pywork 0.1.0.012
+# pywork 0.1.0.013
+
+* Contract v2 (single-source `contract.json` + generic `pywork.runner`):
+  R writes one immutable contract (inputs + SHA-256, params, output
+  descriptors, ID contract, spatial metadata); adapters become a plain
+  `run(job)` function returning output paths or `(value, ids)` pairs,
+  with no argparse, no `write_manifest()` and no `.ids` sidecars.
+  `pywork_contract()` / `pywork_input()` / `pywork_output()` /
+  `pywork_run_contract()` / `pywork_submit_contract()` added;
+  `pywork_validate_manifest()` auto-detects v2 contracts and independently
+  re-reads output row IDs and dimensions on the R side. v1 APIs unchanged.
 
 * Windows CI fixes: the job launcher passes the standard streams explicitly
   to the adapter child (on Windows the child did not inherit the redirected

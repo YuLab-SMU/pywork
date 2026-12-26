@@ -1,0 +1,459 @@
+# pywork v2: single-source contract + generic Python runner.
+#
+# contract.json (written by R, immutable) is the ONLY statement of job
+# expectations: inputs, params, output descriptors, ID contract, spatial
+# metadata. manifest.json (written by pywork.runner) is the independent
+# delivery report. pywork_validate_manifest() checks delivery against the
+# contract, including an independent R-side read of output row IDs.
+
+# ---- descriptor constructors ------------------------------------------------
+
+#' Describe a job input file (v2 contract)
+#'
+#' @param path Path to the input file, relative to `root` (or absolute).
+#' @param sha256 If TRUE, compute the input's SHA-256 for integrity checking.
+#' @param dims Optional named integer vector `c(n_rows =, n_cols =)` recorded
+#'   as provenance.
+#' @return List describing one input.
+#' @export
+pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
+    if (!is.character(path) || length(path) != 1L || !nzchar(path)) {
+        stop("pywork_input: 'path' must be a non-empty character(1)",
+             call. = FALSE)
+    }
+    desc <- list(path = .pywork_fwd(path))
+    if (isTRUE(sha256)) desc$sha256 <- NA_character_  # filled by contract()
+    if (!is.null(dims)) desc$dims <- as.list(as.integer(dims))
+    class(desc) <- "pywork_input_desc"
+    desc
+}
+
+#' Describe an expected job output (v2 contract)
+#'
+#' @param path Output path relative to the job dir (e.g.
+#'   `"artifacts/latent.csv.gz"`).
+#' @param format `"csv"` or `"tsv"`. Inferred from extension when NULL
+#'   (`.tsv` / `.tab` -> tsv, otherwise csv; `.gz` suffix ignored).
+#' @param ids ID contract: `"input"` (row IDs must equal the job's input
+#'   IDs exactly), `"self"` (output carries its own row IDs), or NULL
+#'   (no row ID contract, e.g. ligand-receptor tables).
+#' @param id_col Column name holding row IDs, or NULL for the first column.
+#'   Integer indices are 1-based on the R side and converted for Python.
+#' @param min_rows Minimum number of data rows required.
+#' @param n_cols Exact number of value columns required (excluding IDs).
+#' @return List describing one expected output.
+#' @export
+pywork_output <- function(path, format = NULL, ids = c(NULL, "input", "self"),
+                          id_col = NULL, min_rows = NULL, n_cols = NULL) {
+    if (!is.character(path) || length(path) != 1L || !nzchar(path)) {
+        stop("pywork_output: 'path' must be a non-empty character(1)",
+             call. = FALSE)
+    }
+    if (is.null(format)) {
+        base <- sub("\\.gz$", "", tolower(path))
+        format <- if (grepl("\\.(tsv|tab)(\\.|$)", base)) "tsv" else "csv"
+    }
+    format <- match.arg(format, c("csv", "tsv"))
+    if (!is.null(ids)) ids <- match.arg(ids, c("input", "self"))
+    desc <- list(path = .pywork_fwd(path), format = format, ids = ids)
+    if (!is.null(id_col)) {
+        desc$id_col <- if (is.numeric(id_col)) as.integer(id_col) - 1L else id_col
+    }
+    if (!is.null(min_rows)) desc$min_rows <- as.integer(min_rows)
+    if (!is.null(n_cols)) desc$n_cols <- as.integer(n_cols)
+    class(desc) <- "pywork_output_desc"
+    desc
+}
+
+.pywork_fwd <- function(p) gsub("\\\\", "/", as.character(p))
+
+# ---- contract construction --------------------------------------------------
+
+#' Build a pywork v2 job contract
+#'
+#' The contract is the single source of truth for job expectations; it is
+#' written to `<jobdir>/contract.json` at submit time and enforced by
+#' [pywork_run_contract()] / [pywork_validate_manifest()].
+#'
+#' @param entry Adapter entry point as `"path/to/adapter.py:run"` or
+#'   `"package.module:run"` (defaults to `:run` when omitted).
+#' @param inputs Named list of input files: relative paths (resolved against
+#'   `root`) or [pywork_input()] descriptors. SHA-256 is computed for each.
+#' @param outputs Named list of expected outputs: paths or [pywork_output()]
+#'   descriptors.
+#' @param params Named list of method parameters passed to `run(job)` as
+#'   `job.params`.
+#' @param input_ids Optional character vector of expected input row IDs.
+#'   Written to `input_ids_path` (default `inputs/cell_ids.txt`) at submit
+#'   time unless that file already exists and matches.
+#' @param input_ids_path Path to an existing file of input row IDs, relative
+#'   to `root`. Mutually exclusive with a mismatching `input_ids`.
+#' @param spatial Optional `pywork_spatial()` object.
+#' @param adapter Adapter name recorded in the manifest.
+#' @param adapter_version Adapter package version recorded in the manifest.
+#' @param device Device passed as `job.device` (e.g. `"cpu"`, `"cuda"`).
+#' @param seed Numeric seed passed as `job.seed`.
+#' @param packages Character vector of Python package names whose versions
+#'   are recorded in the manifest (discovered by the runner).
+#' @param root Job directory containing the written inputs; defaults to
+#'   `getwd()`. Used to resolve relative input paths and sha256 computation.
+#' @return Object of class `"pywork_contract"`.
+#' @export
+pywork_contract <- function(entry, inputs, outputs, params = list(),
+                            input_ids = NULL, input_ids_path = NULL,
+                            spatial = NULL, adapter = NULL,
+                            adapter_version = NULL, device = "cpu",
+                            seed = NULL, packages = character(),
+                            root = NULL) {
+    root <- root %||% getwd()
+    root <- normalizePath(root, mustWork = FALSE)
+    if (!is.character(entry) || length(entry) != 1L || !nzchar(entry)) {
+        stop("pywork_contract: 'entry' is required", call. = FALSE)
+    }
+    if (!grepl(":", entry)) entry <- paste0(entry, ":run")
+    # Resolve a file-based entry to an absolute path so cwd changes cannot
+    # break it.
+    parts <- strsplit(entry, ":", fixed = TRUE)[[1]]
+    mod <- parts[1]
+    fn <- paste(parts[-1], collapse = ":")
+    if (grepl("\\.py$", mod) || grepl("[/\\\\]", mod)) {
+        cand <- if (file.exists(mod)) mod else file.path(root, mod)
+        if (!file.exists(cand)) stop("pywork_contract: entry file not found: ",
+                                     mod, call. = FALSE)
+        mod <- normalizePath(cand)
+    }
+    entry <- paste0(mod, ":", fn)
+
+    if (!is.list(inputs) || !length(names(inputs)) || anyDuplicated(names(inputs))) {
+        stop("pywork_contract: 'inputs' must be a named list", call. = FALSE)
+    }
+    if (!is.list(outputs) || !length(names(outputs)) || anyDuplicated(names(outputs))) {
+        stop("pywork_contract: 'outputs' must be a named list", call. = FALSE)
+    }
+    in_desc <- lapply(names(inputs), function(nm) {
+        v <- inputs[[nm]]
+        d <- if (inherits(v, "pywork_input_desc")) v else pywork_input(v)
+        p <- if (is_abs_path(d$path)) d$path else file.path(root, d$path)
+        if (!file.exists(p)) {
+            stop("pywork_contract: input '", nm, "' not found: ", p,
+                 call. = FALSE)
+        }
+        if (!is.null(d$sha256)) {
+            d$sha256 <- unname(digest::digest(file = p, algo = "sha256"))
+        }
+        d
+    })
+    names(in_desc) <- names(inputs)
+
+    out_desc <- lapply(names(outputs), function(nm) {
+        v <- outputs[[nm]]
+        if (inherits(v, "pywork_output_desc")) v else pywork_output(v)
+    })
+    names(out_desc) <- names(outputs)
+
+    if (is.null(input_ids_path)) input_ids_path <- "inputs/cell_ids.txt"
+    input_ids_path <- .pywork_fwd(input_ids_path)
+    id_count <- NULL
+    id_file_exists <- FALSE
+    if (!is.null(input_ids)) {
+        input_ids <- as.character(input_ids)
+        if (anyDuplicated(input_ids)) {
+            stop("pywork_contract: duplicate input IDs", call. = FALSE)
+        }
+        id_count <- length(input_ids)
+        id_file_exists <- TRUE  # written at contract_write()
+        existing <- file.path(root, input_ids_path)
+        if (file.exists(existing)) {
+            if (!identical(readLines(existing, warn = FALSE), input_ids)) {
+                stop("pywork_contract: existing '", input_ids_path,
+                     "' does not match input_ids", call. = FALSE)
+            }
+        }
+    } else {
+        p <- if (is_abs_path(input_ids_path)) input_ids_path else
+            file.path(root, input_ids_path)
+        if (file.exists(p)) {
+            id_count <- length(readLines(p, warn = FALSE))
+            id_file_exists <- TRUE
+        }
+    }
+    if (!id_file_exists) input_ids_path <- NULL
+
+    sp <- if (inherits(spatial, "pywork_spatial")) {
+        list(unit = spatial$unit, coord_system = spatial$coord_system)
+    } else NULL
+
+    ct <- list(
+        contract_version = 2L,
+        entry = entry,
+        adapter = adapter %||% basename(mod),
+        adapter_version = as.character(adapter_version %||% ""),
+        device = device,
+        seed = seed,
+        params = params,
+        inputs = in_desc,
+        outputs = out_desc,
+        input_ids = input_ids,
+        input_ids_path = input_ids_path,
+        input_ids_count = id_count,
+        spatial = sp,
+        packages = as.character(packages)
+    )
+    class(ct) <- "pywork_contract"
+    ct
+}
+
+is_abs_path <- function(p) {
+    grepl("^([A-Za-z]:[\\\\/]|/|\\\\\\\\)", p)
+}
+
+#' Write a v2 contract to a job directory
+#'
+#' @param contract A `pywork_contract` object.
+#' @param jobdir Job directory (inputs/ must exist).
+#' @return Invisibly, the path to `contract.json`.
+#' @export
+pywork_contract_write <- function(contract, jobdir) {
+    if (!inherits(contract, "pywork_contract")) {
+        stop("pywork_contract_write: expected a pywork_contract object",
+             call = FALSE)
+    }
+    jobdir <- normalizePath(jobdir, mustWork = FALSE)
+    if (!dir.exists(file.path(jobdir, "inputs"))) {
+        stop("pywork_contract_write: jobdir has no inputs/ directory",
+             call = FALSE)
+    }
+    # Inline input_ids are materialised here, once, into input_ids_path.
+    if (!is.null(contract$input_ids)) {
+        idf <- file.path(jobdir, contract$input_ids_path %||% "inputs/cell_ids.txt")
+        dir.create(dirname(idf), recursive = TRUE, showWarnings = FALSE)
+        if (file.exists(idf)) {
+            if (!identical(readLines(idf, warn = FALSE), contract$input_ids)) {
+                stop("pywork_contract_write: input_ids_path exists and differs",
+                     call. = FALSE)
+            }
+        } else {
+            writeLines(contract$input_ids, idf)
+        }
+    }
+    out <- contract
+    out$input_ids <- NULL  # the on-disk file is authoritative
+    out$job_id <- basename(jobdir)
+    out$manifest <- "manifest.json"
+    # jsonlite::toJSON refuses classed lists (pywork_contract /
+    # pywork_*_desc): strip S3 classes recursively before serialising.
+    strip <- function(x) {
+        if (is.list(x)) lapply(x, strip) else x
+    }
+    .pywork_write_json(file.path(jobdir, "contract.json"), strip(unclass(out)),
+                       null = "null")
+}
+
+# ---- validation (independent R-side check of delivery vs contract) ----------
+
+.pywork_read_id_col <- function(path, format, id_col) {
+    sep <- if (identical(format, "tsv")) "\t" else ","
+    is_gz <- grepl("\\.gz$", path)
+    con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")
+    on.exit(close(con), add = TRUE)
+    header <- readLines(con, n = 1L, warn = FALSE)
+    if (!length(header)) return(character())
+    fields <- strsplit(header, sep, fixed = TRUE)[[1]]
+    idx <- if (is.null(id_col)) 1L else if (is.character(id_col)) {
+        hit <- which(fields == id_col)
+        if (!length(hit)) {
+            stop("pywork contract: id_col '", id_col, "' absent from '",
+                 basename(path), "'", call. = FALSE)
+        }
+        hit[1]
+    } else as.integer(id_col) + 1L
+    out <- character()
+    repeat {
+        line <- readLines(con, n = 1L, warn = FALSE)
+        if (!length(line)) break
+        parts <- strsplit(line, sep, fixed = TRUE)[[1]]
+        if (length(parts) < idx) {
+            stop("pywork contract: row missing ID column in '",
+                 basename(path), "'", call. = FALSE)
+        }
+        out <- c(out, parts[idx])
+    }
+    out
+}
+
+.pywork_file_dims <- function(path, format, id_col, ids = NULL) {
+    sep <- if (identical(format, "tsv")) "\t" else ","
+    is_gz <- grepl("\\.gz$", path)
+    con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")
+    on.exit(close(con), add = TRUE)
+    header <- readLines(con, n = 1L, warn = FALSE)
+    if (!length(header)) return(c(0L, 0L))
+    fields <- strsplit(header, sep, fixed = TRUE)[[1]]
+    has_id <- !is.null(ids) || !is.null(id_col) || identical(fields[1], "")
+    n_rows <- 0L
+    repeat {
+        line <- readLines(con, n = 1L, warn = FALSE)
+        if (!length(line)) break
+        n_rows <- n_rows + 1L
+    }
+    c(n_rows, max(length(fields) - as.integer(has_id), 0L))
+}
+
+.pywork_validate_v2 <- function(manifest, jobdir, contract) {
+    if (identical(as.integer(manifest$contract_version %||% NA), 2L) == FALSE) {
+        stop("pywork contract: manifest is not contract_version 2",
+             call. = FALSE)
+    }
+    mouts <- .pywork_manifest_outputs(manifest)
+    by_name <- setNames(mouts, vapply(mouts, function(o)
+        o$name %||% o$path %||% "output", character(1)))
+    expected <- contract$outputs
+
+    # Expected input IDs: contract input_ids_path or inline vector.
+    expected_ids <- contract$input_ids
+    if (is.null(expected_ids) && !is.null(contract$input_ids_path)) {
+        idf <- file.path(jobdir, contract$input_ids_path)
+        if (file.exists(idf)) expected_ids <- readLines(idf, warn = FALSE)
+    }
+    if (!is.null(contract$input_ids_count) &&
+        !is.null(expected_ids) &&
+        length(expected_ids) != as.integer(contract$input_ids_count)) {
+        stop("pywork contract: input IDs count mismatch", call. = FALSE)
+    }
+
+    for (nm in names(expected)) {
+        spec <- expected[[nm]]
+        mout <- by_name[[nm]]
+        if (is.null(mout)) {
+            stop("pywork contract: expected output '", nm,
+                 "' missing from manifest", call. = FALSE)
+        }
+        if (!identical(.pywork_fwd(mout$path), .pywork_fwd(spec$path))) {
+            stop("pywork contract: output '", nm, "' path '",
+                 mout$path, "' != expected '", spec$path, "'", call. = FALSE)
+        }
+        full <- file.path(jobdir, mout$path)
+        if (!file.exists(full)) {
+            stop("pywork contract: declared output '", nm,
+                 "' artifact missing: ", mout$path, call. = FALSE)
+        }
+        # Independent R-side dims check (not just trusting manifest numbers)
+        dims <- .pywork_file_dims(full, spec$format %||% "csv",
+                                  spec$id_col, spec$ids)
+        if (!is.null(spec$min_rows) && dims[1] < as.integer(spec$min_rows)) {
+            stop("pywork contract: output '", nm, "' has ", dims[1],
+                 " rows, contract requires >= ", spec$min_rows, call. = FALSE)
+        }
+        if (!is.null(spec$n_cols) && dims[2] != as.integer(spec$n_cols)) {
+            stop("pywork contract: output '", nm, "' has ", dims[2],
+                 " columns, contract requires ", spec$n_cols, call. = FALSE)
+        }
+        if (!is.null(spec$dims) && is.list(spec$dims)) {
+            if (!is.null(spec$dims$n_rows) && dims[1] != as.integer(spec$dims$n_rows)) {
+                stop("pywork contract: output '", nm, "' row count differs from manifest",
+                     call. = FALSE)
+            }
+        }
+        ids_mode <- spec$ids %||% NULL
+        if (!identical(mout$id_check, ids_mode)) {
+            stop("pywork contract: output '", nm, "' id_check '",
+                 mout$id_check %||% "<none>", "' != contract '",
+                 ids_mode %||% "<none>", "'", call. = FALSE)
+        }
+        if (identical(ids_mode, "input")) {
+            if (is.null(expected_ids)) {
+                stop("pywork contract: output '", nm,
+                     "' requires input IDs but none available", call. = FALSE)
+            }
+            got <- .pywork_read_id_col(full, spec$format %||% "csv", spec$id_col)
+            if (!identical(got, as.character(expected_ids))) {
+                stop("pywork contract: output '", nm,
+                     "' row IDs differ from input IDs", call. = FALSE)
+            }
+        } else if (identical(ids_mode, "self")) {
+            got <- .pywork_read_id_col(full, spec$format %||% "csv", spec$id_col)
+            if (!length(got) || anyDuplicated(got)) {
+                stop("pywork contract: output '", nm,
+                     "' declares self IDs but they are missing or duplicated",
+                     call. = FALSE)
+            }
+        }
+    }
+
+    # Spatial must match in both directions, same rule as v1.
+    if (is.null(contract$spatial)) {
+        if (!is.null(manifest$spatial)) {
+            stop("pywork contract: manifest declares spatial but contract has none",
+                 call. = FALSE)
+        }
+    } else {
+        sp <- manifest$spatial
+        if (is.null(sp) ||
+            !identical(sp$unit, contract$spatial$unit) ||
+            !identical(sp$coord_system, contract$spatial$coord_system)) {
+            stop("pywork contract: spatial unit/coord_system mismatch vs contract",
+                 call. = FALSE)
+        }
+    }
+    invisible(TRUE)
+}
+
+# ---- submit / run -----------------------------------------------------------
+
+#' Run a v2 contract end-to-end
+#'
+#' Writes `contract.json` into `jobdir`, submits the generic pywork runner,
+#' waits for completion and validates the delivered `manifest.json` against
+#' the contract. This is the recommended v2 entry point.
+#'
+#' @param contract A `pywork_contract` object.
+#' @inheritParams pywork_run
+#' @return [pywork_collect()] result: `list(manifest, jobdir, artifacts, job)`.
+#' @export
+pywork_run_contract <- function(contract, env = NULL, jobdir = NULL,
+                                timeout = Inf, wait = TRUE, ...) {
+    if (!inherits(contract, "pywork_contract")) {
+        stop("pywork_run_contract: expected a pywork_contract object",
+             call. = FALSE)
+    }
+    if (is.null(jobdir)) jobdir <- pywork_jobdir(contract$adapter %||% "job")
+    pywork_contract_write(contract, jobdir)
+    job <- pywork_submit_contract(contract, env = env, jobdir = jobdir, ...)
+    if (!wait) return(job)
+    st <- pywork_wait(job, timeout = timeout)
+    if (identical(st, "running")) {
+        stop("pywork job '", job$id, "' still running after ",
+             format(timeout, digits = 3), "s; it keeps running detached - ",
+             "reconnect with pywork_attach('", job$id, "') or dir '",
+             job$dir, "'", call. = FALSE)
+    }
+    if (!identical(st, "succeeded")) {
+        stop("pywork job '", job$id, "' ended '", st, "':\n",
+             pywork_failure_reason(job), call. = FALSE)
+    }
+    pywork_collect(job)
+}
+
+#' Submit a v2 contract job without waiting
+#'
+#' @param contract A `pywork_contract` object.
+#' @inheritParams pywork_submit
+#' @param ... Extra args passed to [pywork_submit()] (e.g. `stdout_file`).
+#' @return A `pywork_job` handle.
+#' @export
+pywork_submit_contract <- function(contract, env = NULL, jobdir = NULL,
+                                   detach = TRUE, ...) {
+    if (!inherits(contract, "pywork_contract")) {
+        stop("pywork_submit_contract: expected a pywork_contract object",
+             call. = FALSE)
+    }
+    if (is.null(jobdir)) jobdir <- pywork_jobdir(contract$adapter %||% "job")
+    pywork_contract_write(contract, jobdir)
+    runner <- system.file("python", "pywork", "runner.py", package = "pywork")
+    if (!nzchar(runner) || !file.exists(runner)) {
+        stop("pywork runner.py not found in installation", call. = FALSE)
+    }
+    pywork_submit(runner, args = c("--contract", "contract.json"), env = env,
+                  params = contract$params, jobdir = jobdir,
+                  detach = detach, ...)
+}

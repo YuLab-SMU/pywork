@@ -133,6 +133,16 @@ pywork_spatial <- function(unit = c("um", "px", "mm"),
 #' @export
 pywork_validate_manifest <- function(manifest, jobdir,
                                      schema = NULL, input_ids = NULL) {
+    # v2: contract.json is the single source of truth for expectations;
+    # validate delivery against it directly (including an independent
+    # R-side read of output row IDs and dimensions).
+    cf <- file.path(jobdir, "contract.json")
+    if (file.exists(cf)) {
+        ct <- .pywork_read_json(cf)
+        if (identical(as.integer(ct$contract_version %||% NA), 2L)) {
+            return(.pywork_validate_v2(manifest, jobdir, ct))
+        }
+    }
     if (is.null(manifest) || !is.list(manifest)) {
         stop("pywork contract: manifest.json missing or unparseable",
              call. = FALSE)

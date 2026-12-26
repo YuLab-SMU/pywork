@@ -35,10 +35,18 @@ user calls R API (e.g. sclet::RunIntegration(engine = "pywork"))
   -> pywork_collect(): manifest + schema validation -> R object
 ```
 
-Contract = shared `pywork_schema()` + per-adapter manifest. The validator
-rejects duplicate/unknown/missing IDs, unit and coordinate-system
-mismatches, missing artifacts, declared dims violations and
-exit-0-without-manifest lies.
+Two contract styles share the same runtime and lifecycle:
+- **v2 (recommended, `contract_version = 2`)**: one R-written `contract.json`
+  holds all expectations; a generic `pywork.runner` calls the adapter's
+  `run(job)` and emits `manifest.json` as the delivery report. Adapters need
+  no argparse, no manifest writing and no `.ids` sidecars. See
+  `docs/adapters.md` §0 and `inst/examples/`.
+- **v1 (classic, still fully supported)**: `pywork_schema()` + per-adapter
+  manifest via `pywork.cli`/`pywork.manifest` helpers and `.ids` sidecars.
+
+The validator rejects duplicate/unknown/missing IDs, unit and
+coordinate-system mismatches, missing artifacts, declared dims violations,
+input SHA-256 mismatches and exit-0-without-manifest lies.
 
 ## Quick start
 

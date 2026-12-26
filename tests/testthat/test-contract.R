@@ -1,0 +1,163 @@
+# pywork v2: single-source contract + generic runner.
+
+.make_matrix_inputs <- function() {
+    root <- tempfile("pwv2-"); dir.create(file.path(root, "inputs"), recursive = TRUE)
+    ids <- paste0("cell", 1:4)
+    write.csv(data.frame(cell = ids, g1 = c(1, 2, 3, 4), g2 = c(5, 6, 7, 8)),
+              file.path(root, "inputs", "data.csv"), row.names = FALSE, quote = FALSE)
+    list(root = root, ids = ids)
+}
+
+.write_adapter <- function(body) {
+    p <- tempfile("adapter-", fileext = ".py")
+    writeLines(c("import csv", "from pathlib import Path", "", "def run(job):",
+                 paste0("    ", body)), p)
+    p
+}
+
+test_that("v2 matrix contract runs end-to-end with input ID checking", {
+    skip_on_cran()
+    skip_if_not(pywork:::pywork_python(NULL) != "", "no python")
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz",
+                                              ids = "input", min_rows = 1, n_cols = 2)),
+        params = list(scale = 2), input_ids = x$ids,
+        adapter = "example-matrix", root = x$root)
+    res <- pywork_run_contract(ct, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_identical(res$manifest$contract_version, 2L)
+    expect_identical(pywork:::.pywork_manifest_outputs(res$manifest)[[1]]$id_check, "input")
+    lat <- pywork::pywork_read_matrix(res$artifacts$latent, ids = x$ids)
+    expect_equal(unname(lat[, 1]), c(2, 4, 6, 8))
+    expect_equal(unname(lat[, 2]), c(10, 12, 14, 16))
+    # contract.json is written once and holds the expected inputs/params
+    js <- pywork:::.pywork_read_json(file.path(x$root, "contract.json"))
+    expect_identical(js$contract_version, 2L)
+    expect_equal(js$params$scale, 2)
+})
+
+test_that("v2 passthrough contract supports named TSV id_col and promote", {
+    skip_on_cran()
+    root <- tempfile("pwv2-pt-"); dir.create(file.path(root, "inputs"), recursive = TRUE)
+    write.csv(data.frame(interaction = c("L1_R1", "L2_R2"), pvalue = c(0.01, 0.02)),
+              file.path(root, "inputs", "counts.csv"), row.names = FALSE, quote = FALSE)
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "passthrough_job.py", package = "pywork"), ":run"),
+        inputs = list(counts = "inputs/counts.csv"),
+        outputs = list(results = pywork_output("artifacts/results.tsv",
+                                               format = "tsv", ids = "self",
+                                               id_col = "id_interaction",
+                                               min_rows = 1)),
+        adapter = "example-passthrough", root = root)
+    res <- pywork_run_contract(ct, jobdir = root)
+    expect_identical(res$job$status, "succeeded")
+    expect_identical(pywork:::.pywork_manifest_outputs(res$manifest)[[1]]$id_check, "self")
+    tab <- pywork::pywork_read_table(res$artifacts$results, sep = "\t",
+                                     id_col = "id_interaction")
+    expect_identical(rownames(tab), c("L1_R1", "L2_R2"))
+})
+
+test_that("v2 rejects tampered inputs (sha256) and bad contract versions", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
+        input_ids = x$ids, root = x$root)
+    pywork_contract_write(ct, x$root)
+    # Tamper with the input after the contract captured its sha256
+    writeLines(c("cell1,99,99", "cell2,99,99", "cell3,99,99", "cell4,99,99"),
+               file.path(x$root, "inputs", "data.csv"))
+    expect_error(pywork_run_contract(ct, jobdir = x$root), "sha256 mismatch")
+    # Unsupported contract version is refused by the runner directly
+    cf <- file.path(x$root, "contract.json")
+    js <- pywork:::.pywork_read_json(cf); js$contract_version <- 99L
+    pywork:::.pywork_write_json(cf, js, null = "null")
+    runner <- system.file("python", "pywork", "runner.py", package = "pywork")
+    env <- pywork:::.pywork_clean_env(NULL)
+    env["PYTHONPATH"] <- pywork_python_lib()
+    err <- processx::run(pywork_python(NULL),
+                         c(runner, "--contract", "contract.json"),
+                         wd = x$root, env = env, error_on_status = FALSE)
+    expect_match(err$stderr, "contract_version = 2")
+})
+
+test_that("v2 runner rejects incorrect output IDs and dims violations", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    bad_ids <- .write_adapter(paste0(
+        'with open(job.inputs["data"]) as f: rows = list(csv.reader(f))[1:]',
+        '\n    return {"latent": ([[float(v) for v in r[1:]] for r in rows],',
+        ' ["wrong" + r[0] for r in rows])}'))
+    ct <- pywork_contract(
+        entry = paste0(bad_ids, ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
+        input_ids = x$ids, root = x$root)
+    expect_error(pywork_run_contract(ct, jobdir = x$root), "still running after|ended 'failed'")
+    expect_match(paste(readLines(file.path(x$root, "logs", "stderr.log")), collapse = "\n"),
+                 "returned IDs differ from input IDs")
+
+    x2 <- .make_matrix_inputs()
+    ct2 <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz",
+                                              ids = "input", min_rows = 10)),
+        input_ids = x2$ids, root = x2$root)
+    expect_error(pywork_run_contract(ct2, jobdir = x2$root), "ended 'failed'")
+    expect_match(paste(readLines(file.path(x2$root, "logs", "stderr.log")), collapse = "\n"),
+                 "contract requires >= 10")
+})
+
+test_that("v2 R-side validation independently re-reads output IDs", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
+        input_ids = x$ids, root = x$root)
+    res <- pywork_run_contract(ct, jobdir = x$root)
+    # Corrupt one row ID in the artifact *after* the runner wrote manifest.json
+    out <- res$artifacts$latent
+    con_in <- gzfile(out, "rt")
+    lines <- readLines(con_in, warn = FALSE)
+    close(con_in)
+    lines[2] <- sub("^cell1", "cellX", lines[2])
+    con <- gzfile(out, "wt"); writeLines(lines, con); close(con)
+    expect_error(pywork::pywork_collect(res$jobdir),
+                 "row IDs differ from input IDs")
+})
+
+test_that("v2 contract constructors validate their arguments", {
+    expect_error(pywork_output("artifacts/x.csv", ids = "bogus"))
+    expect_error(pywork_output("artifacts/x.csv", format = "xlsx"))
+    expect_error(pywork_contract(entry = "", inputs = list(), outputs = list()))
+    expect_error(pywork_contract(entry = "a.py:run", inputs = list(a = "no-such-file"),
+                                 outputs = list(o = "artifacts/o.csv")))
+    expect_identical(pywork_output("artifacts/x.tsv.gz")$format, "tsv")
+    expect_identical(pywork_output("artifacts/x.csv.gz")$format, "csv")
+})
+
+test_that("v2 supports fire-and-forget submit + attach + collect", {
+    skip_on_cran()
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.csv.gz",
+                                              ids = "input", min_rows = 1)),
+        input_ids = x$ids, root = x$root)
+    h <- pywork_submit_contract(ct, jobdir = x$root)
+    expect_identical(pywork_wait(h), "succeeded")
+    ref <- pywork_attach(h$dir)
+    expect_identical(ref$status, "succeeded")
+    res <- pywork_collect(ref)
+    expect_identical(res$job$status, "succeeded")
+    expect_true(file.exists(res$artifacts$latent))
+})

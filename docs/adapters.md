@@ -1,4 +1,4 @@
-# pywork adapter authoring protocol (v2)
+# pywork adapter authoring protocol (contract v1 & v2)
 
 pywork is a **protocol + runtime**, not a method library. It provides the
 job lifecycle, the file contract, the schema validator, environment
@@ -17,6 +17,80 @@ Reference implementations (in sclet):
   (CellPhoneDB; CSV inputs / interaction tables out — first adapter
   whose outputs carry NO row IDs, exercising the `id_file = NULL`
   contract path)
+
+## 0. Recommended: single-source contract + generic runner (`contract_version = 2`)
+
+Contract v2 removes the two-language boilerplate. **One `contract.json`,
+written by R, is the only statement of expectations** (inputs + SHA-256,
+params, output descriptors, ID contract, spatial metadata). Python ships
+**no argparse, no `write_manifest()` call, no `.ids` sidecar**: a generic
+runner (`pywork.runner`) loads the adapter's `run(job)` function, promotes
+/writes outputs, verifies IDs and dims, and emits `manifest.json` as the
+independent delivery report. `pywork_validate_manifest()` checks delivery
+against the contract, including an **independent R-side re-read of output
+row IDs and dimensions** — expectation and delivery stay separate.
+
+R side (the only contract declaration; inputs/ already written to `jobdir`):
+
+```r
+jobdir <- pywork::pywork_jobdir("my_method")
+# ... write jobdir/inputs/data.h5ad + inputs/cell_ids.txt ...
+ct <- pywork::pywork_contract(
+    entry   = paste0(system.file("adapters", "my_method.py",
+                                 package = "yourpkg", mustWork = TRUE), ":run"),
+    inputs  = list(data = "inputs/data.h5ad"),
+    outputs = list(latent = pywork::pywork_output(
+                       "artifacts/latent.csv.gz", ids = "input",
+                       min_rows = 1, n_cols = NULL)),
+    params  = list(epochs = 200, seed = 1),
+    input_ids = cell_ids,           # written to input_ids_path at submit
+    adapter = "my_method", adapter_version = as.character(packageVersion("yourpkg")),
+    root = jobdir)
+res <- pywork::pywork_run_contract(ct, env = python_path, jobdir = jobdir,
+                                   wait = wait)
+if (wait) pywork::pywork_read_matrix(res$artifacts$latent, ids = cell_ids)
+```
+
+Python side (the entire adapter):
+
+```python
+def run(job):
+    adata = ad.read_h5ad(job.inputs["data"])
+    model = SCVI(adata, **job.params)
+    model.train()
+    return {"latent": (model.get_latent_representation(), adata.obs_names)}
+```
+
+`run(job)` gets `job.inputs` (paths relative to the job dir), `job.params`,
+`job.input_ids`, `job.device`, `job.seed`, `job.spatial`, `job.outputs`.
+Return values per output name:
+
+- `(matrix_or_dataframe, ids)` — runner writes the table under the contract
+  path with `ids` as the first column;
+- `matrix_or_dataframe` — runner uses `job.input_ids` when `ids = "input"`;
+- `Path` / `str` — file already produced (e.g. by a third-party CLI);
+  runner promotes it to the contract path if needed, then reads dims/IDs.
+
+`pywork_output(path, format = NULL, ids = c(NULL, "input", "self"),
+id_col = NULL, min_rows = NULL, n_cols = NULL)`:
+`ids = "input"` requires exact equality with the contract's input IDs;
+`ids = "self"` requires non-empty, unique row IDs (named via `id_col`,
+e.g. CellPhoneDB's `id_cp_interaction`), no input ID comparison;
+`ids = NULL` for ID-less outputs. `format` is inferred from extension
+(`.tsv`/`.tab` → tsv, else csv; `.gz` suffix ignored). No `.ids` sidecars.
+
+`pywork_input(path, sha256 = TRUE, dims = NULL)` describes an input; the
+runner verifies every declared input's SHA-256 before calling `run(job)`.
+
+Compatibility: all v1 APIs (`pywork_schema()`, `pywork_run()`,
+`pywork.cli`/`pywork.manifest`, `.ids` sidecars) remain intact and tested;
+v2 is auto-detected by the presence of `contract.json` with
+`contract_version = 2`. `pywork_submit_contract()` gives a fire-and-forget
+v2 handle; every other lifecycle function (`status`, `wait`, `logs`,
+`cancel`, `attach`, `jobs`, `job_delete`, `collect`) is shared unchanged.
+Working examples: `inst/examples/matrix_job.py`, `inst/examples/passthrough_job.py`.
+
+---
 
 ## 0. The easy path: `pywork_run()`
 
