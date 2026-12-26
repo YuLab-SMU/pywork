@@ -13,6 +13,10 @@ Reference implementations (in sclet):
 - `sclet:::sclet_pywork_run_c2l` + `inst/adapters/c2l_job.py`
   (spatial deconvolution; two h5ad inputs / abundance table out —
   first `kind = "table"` output and first multi-hour GPU job)
+- `sclet:::sclet_pywork_cpidb` + `inst/adapters/cpidb_job.py`
+  (CellPhoneDB; CSV inputs / interaction tables out — first adapter
+  whose outputs carry NO row IDs, exercising the `id_file = NULL`
+  contract path)
 
 ## 0. The easy path: `pywork_run()`
 
@@ -143,6 +147,13 @@ schema <- pywork::pywork_schema(
 
 - `kind` is adapter-defined (`reduced_dim`, `table`, `graph_edges`,
   `model`, …) — free-form but should be documented per adapter.
+- **ID-less outputs are first-class**: omit `id_file` in both the
+  schema spec and the manifest output and the validator skips ID
+  checks for that output entirely (`check_one` returns early). Use
+  this for tables keyed by entities the method derives (e.g. ligand-
+  receptor pairs x cell-type combinations in CellPhoneDB), not by
+  input cells/spots. `inputs/cell_ids.txt` may still be written for
+  provenance — it is only consulted for outputs that declare IDs.
 - **`spatial` semantics**: it declares coordinates the method *consumes*
   for its computation — NOT whether the assay is spatial. cell2location
   is a spatial method that uses only counts, so `spatial = NULL` is

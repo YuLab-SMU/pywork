@@ -1,3 +1,9 @@
+# pywork 0.1.0.008
+
+* docs/adapters.md: third reference adapter (sclet CellPhoneDB) added;
+  documented the ID-less output path (`id_file = NULL`) exercised by
+  ligand-receptor x cell-type-pair tables.
+
 # pywork 0.1.0.007
 
 * pywork_read_table()/pywork_read_matrix() docstring: clarify csv/csv.gz
