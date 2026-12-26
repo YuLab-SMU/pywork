@@ -56,6 +56,33 @@ pywork_status(job); pywork_logs(job); pywork_wait(job)
 res <- pywork_collect(job, schema = my_schema)
 ```
 
+## Jobs survive the R session
+
+`pywork_submit()` defaults to `detach = TRUE`: the Python process is
+launched with `cleanup = FALSE`, so closing R, restarting RStudio, or
+even `kill -9` on R leaves the job running. Reconnect from any later
+session:
+
+```r
+ref <- pywork_attach("20261226-174938-lhdm")   # job id, dir, or job.json
+pywork_status(ref)      # reconciles via pid liveness + manifest
+pywork_wait(ref); pywork_collect(ref)
+pywork_cancel(ref)      # signals the pid directly (INT -> KILL)
+```
+
+Reconciled statuses are flagged `reconciled = TRUE` in job.json — a dead
+pid with a manifest means "succeeded", without one means "failed".
+
+## Environments
+
+`env` accepts a python path, an env directory, a sclet env name
+(`"sclet_gpu_env"`, `"sclet_scvi_env"`, ...), or a pywork-managed env:
+
+```r
+pywork_env_create("my-env", packages = c("anndata", "scanpy"))  # needs uv
+pywork_env_list()
+```
+
 ## Status
 
 P0 scope (this version): in-session submit/wait/cancel/collect, contract
