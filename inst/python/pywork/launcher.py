@@ -29,7 +29,12 @@ def main():
     logs = Path("logs")
     logs.mkdir(parents=True, exist_ok=True)
 
-    child = subprocess.Popen([sys.executable, script, *args])
+    # Pass the standard streams explicitly: on Windows the child does not
+    # reliably inherit the launcher's redirected handles otherwise, and its
+    # stderr would vanish from logs/stderr.log.
+    child = subprocess.Popen([sys.executable, script, *args],
+                             stdin=sys.stdin, stdout=sys.stdout,
+                             stderr=sys.stderr)
     (logs / "child.pid").write_text(f"{child.pid}\n")
 
     def forward(signum, frame):

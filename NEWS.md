@@ -1,3 +1,11 @@
+# pywork 0.1.0.012
+
+* Windows CI fixes: the job launcher passes the standard streams explicitly
+  to the adapter child (on Windows the child did not inherit the redirected
+  handles, so `logs/stderr.log` stayed empty); the platform/env tests compare
+  normalized paths and accept the `Scripts/python.exe` venv layout.
+  `.Rbuildignore` excludes `.github` from the source tarball.
+
 # pywork 0.1.0.011
 
 * Contract hardening after code + design audit:

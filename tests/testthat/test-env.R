@@ -14,22 +14,23 @@ test_that("pywork_env_create builds a uv venv resolvable by pywork_python", {
 
     d <- pywork_env_create("pw-test", packages = character(),
                            python = py, quiet = TRUE)
-    expect_true(file.exists(file.path(d, "bin", "python3")) ||
-                file.exists(file.path(d, "bin", "python")))
+    expect_false(is.null(pywork:::.pywork_env_python(d)))
     expect_true(file.exists(file.path(d, "pywork-env.json")))
 
     # named resolution through pywork_python
     expect_true(nzchar(pywork_python("pw-test")))
     expect_true("pw-test" %in% names(pywork_env_list()))
 
-    # env dir resolution must keep the venv's own bin path: normalizePath
+    # env dir resolution must keep the venv's own python path: normalizePath
     # on the symlink would resolve to the base interpreter and lose the venv
     resolved <- pywork_python("pw-test")
-    expect_identical(dirname(resolved), normalizePath(file.path(d, "bin")))
+    expect_true(startsWith(normalizePath(dirname(resolved), winslash = "/"),
+                           normalizePath(d, winslash = "/")))
     expect_identical(pywork_python(d), resolved)
     prefix <- system2(resolved, c("-c", shQuote("import sys; print(sys.prefix)")),
                       stdout = TRUE)
-    expect_identical(normalizePath(prefix), normalizePath(d))
+    expect_identical(normalizePath(prefix, winslash = "/"),
+                     normalizePath(d, winslash = "/"))
     # a bare python path is accepted too
     expect_identical(pywork_python(resolved), resolved)
 })

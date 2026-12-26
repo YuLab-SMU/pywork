@@ -31,7 +31,8 @@ test_that("env python layout detection handles POSIX and Windows venvs", {
     file.create(file.path(d1, "bin", "python3"))
     expect_identical(pywork:::.pywork_env_python(d1),
                      file.path(d1, "bin", "python3"))
-    expect_identical(dirname(pywork_python(d1)), normalizePath(file.path(d1, "bin")))
+    expect_identical(normalizePath(dirname(pywork_python(d1)), winslash = "/"),
+                     normalizePath(file.path(d1, "bin"), winslash = "/"))
 
     # Windows layout: <env>/Scripts/python.exe
     d2 <- tempfile("env-win")
@@ -40,8 +41,8 @@ test_that("env python layout detection handles POSIX and Windows venvs", {
     expect_identical(pywork:::.pywork_env_python(d2),
                      file.path(d2, "Scripts", "python.exe"))
     expect_identical(basename(pywork_python(d2)), "python.exe")
-    expect_identical(dirname(pywork_python(d2)),
-                     normalizePath(file.path(d2, "Scripts")))
+    expect_identical(normalizePath(dirname(pywork_python(d2)), winslash = "/"),
+                     normalizePath(file.path(d2, "Scripts"), winslash = "/"))
 
     # env dir without any python is an error, not a mis-resolved directory
     d3 <- tempfile("env-empty"); dir.create(d3)
