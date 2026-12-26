@@ -12,7 +12,7 @@ Reference implementations (in sclet):
   (single-cell; h5ad in / latent csv.gz out)
 - `sclet:::sclet_pywork_run_c2l` + `inst/adapters/c2l_job.py`
   (spatial deconvolution; two h5ad inputs / abundance table out —
-  first `kind = "table"` output and first multi-hour GPU job)
+  first table output and first multi-hour GPU job)
 - `sclet:::sclet_pywork_cpidb` + `inst/adapters/cpidb_job.py`
   (CellPhoneDB; CSV inputs / interaction tables out — first adapter
   whose outputs carry NO row IDs, exercising the `id_file = NULL`
@@ -23,9 +23,10 @@ Reference implementations (in sclet):
 For most adapters the entire R-side job is:
 
 ```r
-yourpkg_run_method <- function(object, ..., env = "yourpkg_method_env",
+yourpkg_run_method <- function(object, ..., env = python_path,
                                wait = TRUE) {
-    # ... validate input, subset, write inputs/*.h5ad + ids files ...
+    jobdir <- pywork::pywork_jobdir("method")   # unique dir + job id
+    # ... validate input, subset, write jobdir/inputs/*.h5ad + ids files ...
     res <- pywork::pywork_run(
         script   = system.file("adapters", "method_job.py",
                                package = "yourpkg", mustWork = TRUE),
@@ -33,10 +34,12 @@ yourpkg_run_method <- function(object, ..., env = "yourpkg_method_env",
                      "--out",  "artifacts/result.csv.gz",
                      "--ids",  "artifacts/result.ids",
                      "--manifest", "manifest.json"),
-        env      = env,
+        env      = env,          # python path or env dir; resolve your own
+                                 # env names (e.g. "myenv") to a path first
         params   = list(adapter = "method", seed = seed, ...),
         schema   = yourpkg_schema(),          # see §3; NULL = passthrough
         input_ids = cell_ids,
+        jobdir   = jobdir,
         wait     = wait)
     if (!wait) return(res)                     # job handle
     pywork::pywork_read_matrix(res$artifacts$result, ids = cell_ids)
@@ -68,8 +71,10 @@ yourpkg/
 1. Validate the R input (assay, colData columns, ID uniqueness).
 2. Subset/strip to what the method needs; **record the IDs of every
    row axis the outputs will carry**.
-3. `pywork_submit()`/`pywork_run()` creates `<jobdir>/{inputs,artifacts,
-   logs}/` automatically — write inputs into `inputs/`:
+3. Allocate the job directory with `pywork_jobdir(prefix)`: it creates a
+   unique directory under the job root with `inputs/`, `artifacts/`,
+   `logs/`, and its name becomes the job id (so `pywork_attach(id)`
+   works). Write inputs into `inputs/`:
    - data files (h5ad/csv/parquet — adapter's choice;
      zellkonverter/anndataR recommended, not required)
    - ID files (see §2 naming)
@@ -77,7 +82,8 @@ yourpkg/
    knobs). These are the **requested** values; the manifest records the
    **resolved** values — see §4.
 5. Read artifacts back with `pywork_read_table()`/`pywork_read_matrix()`
-   (`ids=` re-indexes rows and fails loudly on missing IDs).
+   (`ids=` requires the artifact's row IDs to match `ids` exactly - no
+   missing, no extra - and re-indexes rows to that order).
 
 ### Python side responsibilities
 
@@ -109,6 +115,15 @@ write_manifest(a.manifest, adapter="my-method",
 
 This replaces ~50 lines of argparse/sha256/JSON boilerplate per
 adapter and keeps the manifest contract single-sourced.
+
+**Running an adapter script standalone (debugging).** The helpers are
+importable without pywork only if the helper directory is on PYTHONPATH:
+
+```bash
+cd <jobdir>
+PYTHONPATH=$(Rscript -e 'cat(pywork::pywork_python_lib())') \
+    python /path/to/yourpkg/inst/adapters/method_job.py --data inputs/data.h5ad ...
+```
 
 ### Standard CLI flags (convention, not enforced)
 
@@ -156,18 +171,21 @@ Input/output paths are adapter-specific but SHOULD live under
 
 ```r
 schema <- pywork::pywork_schema(
-    input_layer = "counts",                    # enum; new layers = schema v2
-    feature_id  = "index",                     # "symbol"|"ensembl"|"index"
-    matrix      = "cells_x_features",          # orientation claim
-    id_column   = "cell_id",                   # name of the ID column
-    spatial     = NULL,                        # see below
-    outputs     = list(
-        latent = list(kind = "reduced_dim", id_file = "latent.ids"),
-        deconv = list(kind = "table",      id_file = "deconv.ids")))
+    spatial = NULL,                            # see below
+    outputs = list(
+        latent = list(id_file = "latent.ids"),           # ID-bearing
+        deconv = list(id_file = "deconv.ids",
+                      min_rows = 10, n_cols = 8)))        # dims expectations
 ```
 
-- `kind` is adapter-defined (`reduced_dim`, `table`, `graph_edges`,
-  `model`, …) — free-form but should be documented per adapter.
+Every schema field is enforced; descriptive claims about the method
+(input layer, feature namespace, matrix orientation) go in the adapter's
+`params` / manifest `params`, not in the schema. Per-output keys:
+`id_file` (basename of the `.ids` sidecar, or omitted for ID-less
+outputs), `subset_ok` (output IDs may be a subset of input IDs),
+`min_rows` (lower bound on the row count) and `n_cols` (exact column
+count); `min_rows`/`n_cols` are checked against the manifest's `dims`
+when the manifest reports them.
 - **ID-less outputs are first-class**: omit `id_file` in both the
   schema spec and the manifest output and the validator skips ID
   checks for that output entirely (`check_one` returns early). Use
@@ -179,7 +197,7 @@ schema <- pywork::pywork_schema(
   for its computation — NOT whether the assay is spatial. cell2location
   is a spatial method that uses only counts, so `spatial = NULL` is
   correct. If the method reads x/y/array coordinates, declare
-  `pywork_spatial(unit = "um", coord_system = "...", ...)` and the
+  `pywork_spatial(unit = "um", coord_system = "...")` and the
   manifest must echo it — unit/coord mismatches are rejected.
 - `schema = NULL` in `pywork_run()`/`pywork_collect()` = passthrough
   mode: manifest + artifact existence still verified, no ID rules —
@@ -190,6 +208,7 @@ schema <- pywork::pywork_schema(
 ```json
 {
   "job_id": "…", "adapter": "your-method", "adapter_version": "…",
+  "schema_version": 1,
   "python": "3.12.x",
   "packages": {"yourpkg": "…"},
   "device": "cpu|cuda",
@@ -198,7 +217,7 @@ schema <- pywork::pywork_schema(
                            "n_rows": 0, "n_cols": 0}},
   "spatial": null,
   "outputs": [{"name": "latent", "path": "artifacts/latent.csv.gz",
-               "kind": "reduced_dim", "id_file": "latent.ids",
+               "id_file": "latent.ids",
                "subset_ok": false, "dims": {"n_rows": 0, "n_cols": 10}}],
   "timings": {"read_s": 0, "train_s": 0, "total_s": 0}
 }
@@ -211,6 +230,15 @@ heuristic), the manifest should record the resolved value or an explicit
 sentinel (`"heuristic"`) — never silently echo the request. This is what
 makes cross-engine parity checks meaningful.
 
+**`schema_version`** (written by `write_manifest()`, default 1) names the
+contract version; the validator refuses versions it does not understand
+(absent = 1 for older manifests).
+
+**Dims expectations.** The schema may declare `min_rows` (lower bound on
+the output row count) and `n_cols` (exact column count) per output; the
+validator checks them against `dims` in the manifest when the manifest
+reports `dims`.
+
 **`inputs.*.n_rows`/`n_cols` (or legacy `n_obs`/`n_vars`)** describe the
 file's own dimensions in its own orientation — for an AnnData h5ad that
 is obs x vars; for a genes x cells CSV it is genes x cells. They are
@@ -218,18 +246,33 @@ provenance for audit, not a contract claim the validator enforces.
 
 ## 5. Environments
 
-`env` accepts: python path, env dir, sclet env name, or pywork-managed
-env (`pywork_env_create()`). **Never guess an environment** — the
-adapter's package convention decides; record the resolved interpreter
-in manifest `python` and the env spec in `job.json.params`/adapter
-params.
+`env` accepts: python path, env dir, or pywork-managed env
+(`pywork_env_create()`). A downstream package with its own env naming
+(sclet's `"sclet_scvi_env"`, ...) resolves the name to a python path in
+its adapter before calling pywork — the runtime stays free of downstream
+package knowledge. **Never guess an environment** — the adapter's package
+convention decides; record the resolved interpreter in manifest `python`
+and the env spec in `job.json.params`/adapter params.
 
 ## 6. Job semantics adapters inherit
 
 - `detach = TRUE` default: survives R exit/kill; `pywork_attach()`
-  reconnects by id/dir.
+  reconnects by id/dir. The job id is the job directory name under the
+  job root — `pywork_jobdir()` makes it unique.
+- Submitting into a directory that already holds a `manifest.json` is
+  refused, so a stale result cannot be mistaken for a new job.
+- Every job runs under a small launcher (`inst/python/pywork/launcher.py`)
+  that records the adapter's pid in `logs/child.pid` and its exit code in
+  `logs/exit_code`; `pywork_attach()` uses both, so a detached job's fate
+  is exact after R is gone: manifest present AND exit code 0 (or unknown
+  for pre-launcher jobs) is success, a non-zero exit code is failure.
 - Five-state machine; exit-0-without-manifest is `failed`.
-- `pywork_cancel()`: SIGINT → grace → SIGKILL.
+- `pywork_cancel()`: SIGINT -> grace -> SIGKILL on POSIX; on Windows
+  Windows has no signal delivery to another process, so cancel is a hard
+  terminate of the process tree. Keep manifest-last semantics so a
+  killed job never looks succeeded.
+- Platform: Linux, macOS and Windows (pid liveness/signalling via `ps`;
+  venv layouts `bin/python3` and `Scripts/python.exe` both recognised).
 - `pywork_failure_reason()`: status + exit code + stderr tail in one
   string — use it in adapter error paths.
 - Logs always in `<jobdir>/logs/`.
@@ -237,8 +280,11 @@ params.
 ## 7. Testing requirements
 
 - Positive: tiny synthetic object end-to-end (skip_on_cran + env guard).
-- Negative: ≥1 mock manifest violating the ID contract must be rejected
-  by `pywork_validate_manifest()`.
+- Negative: mock manifests violating the contract must be rejected by
+  `pywork_validate_manifest()` — duplicate/unknown/missing IDs, missing
+  `cell_ids.txt` when an output declares `id_file`, spatial block when
+  the schema has none, dims below `min_rows`/mismatched `n_cols`, missing
+  artifact, stale jobdir on submit.
 - Parity (recommended for methods with an existing implementation):
   same env/seed/params; acceptance = **cross-backend delta ≤
   same-backend rerun delta** on distribution-free metrics — stochastic

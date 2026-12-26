@@ -19,16 +19,13 @@ test_that("pywork_run happy path returns collect result", {
         "     'python': 'x', 'packages': {}, 'device': 'cpu',",
         "     'params': {}, 'inputs': {}, 'spatial': None,",
         "     'outputs': [{'name': 'latent', 'path': 'artifacts/latent.csv.gz',",
-        "                  'kind': 'reduced_dim', 'id_file': 'latent.ids',",
+        "                  'id_file': 'latent.ids',",
         "                  'subset_ok': False, 'dims': {'n_rows': len(ids), 'n_cols': 2}}],",
         "     'timings': {}}",
         "(wd/'manifest.json').write_text(json.dumps(m))"), script)
 
-    schema <- pywork_schema(input_layer = "counts", feature_id = "index",
-                            matrix = "cells_x_features", id_column = "cell_id",
-                            spatial = NULL,
-                            outputs = list(latent = list(kind = "reduced_dim",
-                                                         id_file = "latent.ids")))
+    schema <- pywork_schema(spatial = NULL,
+                            outputs = list(latent = list(id_file = "latent.ids")))
     res <- pywork_run(script, args = character(), env = Sys.which("python3"),
                       schema = schema, input_ids = c("c1", "c2", "c3"),
                       jobdir = jd)
@@ -76,15 +73,46 @@ test_that("pywork python helpers are importable inside jobs", {
         "from pywork.manifest import write_manifest",
         "ap = base_parser('helper test')",
         "a = ap.parse_args()",
+        "open('artifacts/o.txt', 'w').write('x')",
         "write_manifest(a.manifest, adapter='helper-test',",
         "               outputs=[{'name': 'o', 'path': 'artifacts/o.txt',",
-        "                         'kind': 'table'}])",
-        "open('artifacts/o.txt', 'w').write('x')"), script)
+        "                         'kind': 'table'}])"), script)
     res <- pywork_run(script, env = Sys.which("python3"), jobdir = jd,
                       timeout = 60)
     m <- jsonlite::read_json(file.path(jd, "manifest.json"),
                              simplifyVector = TRUE)
     expect_equal(m$adapter, "helper-test")
+})
+
+test_that("write_manifest refuses a declared output that is not on disk", {
+    skip_on_cran()
+    jd <- tempfile("pywork-helper-neg-")
+    dir.create(file.path(jd, "artifacts"), recursive = TRUE,
+               showWarnings = FALSE)
+    script <- tempfile(fileext = ".py")
+    writeLines(c(
+        "from pywork.cli import base_parser",
+        "from pywork.manifest import write_manifest",
+        "a = base_parser('helper neg').parse_args()",
+        "write_manifest(a.manifest, adapter='neg',",
+        "               outputs=[{'name': 'o', 'path': 'artifacts/missing.txt',",
+        "                         'kind': 'table'}])"), script)
+    err <- tryCatch(pywork_run(script, env = Sys.which("python3"),
+                               jobdir = jd, timeout = 60),
+                    error = function(e) conditionMessage(e))
+    expect_match(err, "declared output missing")
+})
+
+test_that("pywork_read_table rejects extra and missing rows and id_col NULL", {
+    skip_on_cran()
+    f <- tempfile(fileext = ".csv")
+    writeLines(c("v1,v2", "c1,1,2", "c2,3,4", "c3,5,6"), f)
+    expect_error(pywork_read_table(f, ids = c("c1", "c2")),
+                 "not in the requested set")
+    expect_error(pywork_read_table(f, ids = c("c1", "c2", "c4")),
+                 "missing")
+    expect_error(pywork_read_table(f, ids = c("c1", "c2"), id_col = NULL),
+                 "id_col = NULL")
 })
 
 test_that("pywork_failure_reason works on job dir", {

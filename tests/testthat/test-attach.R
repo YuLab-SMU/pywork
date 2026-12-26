@@ -26,6 +26,39 @@ test_that("detach=TRUE job survives and attach() reconnects", {
     res <- pywork_cancel(ref, grace = 5)
     expect_identical(res, "cancelled")
     expect_false(pywork:::.pywork_pid_alive(ref$pid))
+    cpid <- pywork:::.pywork_child_pid(ref$dir)
+    if (!is.null(cpid)) expect_false(pywork:::.pywork_pid_alive(cpid))
+})
+
+test_that("attach reconcile uses recorded exit code over manifest presence", {
+    d <- tempfile("pywork-att3"); dir.create(d, recursive = TRUE)
+    dir.create(file.path(d, "logs"), showWarnings = FALSE)
+    jsonlite::write_json(list(job_id = "t3", status = "running", pid = 999999),
+                         file.path(d, "job.json"), auto_unbox = TRUE)
+    writeLines("{}", file.path(d, "manifest.json"))
+    writeLines("1", file.path(d, "logs", "exit_code"))
+    ref <- pywork_attach(d)
+    expect_identical(pywork_status(ref), "failed")
+    js <- jsonlite::read_json(file.path(d, "job.json"), simplifyVector = TRUE)
+    expect_identical(as.integer(js$exit_code), 1L)
+
+    # exit code 0 + manifest -> succeeded
+    d2 <- tempfile("pywork-att4"); dir.create(d2, recursive = TRUE)
+    dir.create(file.path(d2, "logs"), showWarnings = FALSE)
+    jsonlite::write_json(list(job_id = "t4", status = "running", pid = 999999),
+                         file.path(d2, "job.json"), auto_unbox = TRUE)
+    writeLines("{}", file.path(d2, "manifest.json"))
+    writeLines("0", file.path(d2, "logs", "exit_code"))
+    expect_identical(pywork_status(pywork_attach(d2)), "succeeded")
+})
+
+test_that("attach treats a live child pid as running even if launcher pid is gone", {
+    d <- tempfile("pywork-att5"); dir.create(d, recursive = TRUE)
+    dir.create(file.path(d, "logs"), showWarnings = FALSE)
+    jsonlite::write_json(list(job_id = "t5", status = "running", pid = 999999),
+                         file.path(d, "job.json"), auto_unbox = TRUE)
+    writeLines(as.character(Sys.getpid()), file.path(d, "logs", "child.pid"))
+    expect_identical(pywork_status(pywork_attach(d)), "running")
 })
 
 test_that("attach() reconciles dead pid: manifest -> succeeded, none -> failed", {

@@ -1,41 +1,29 @@
 #' Contract schema for pywork jobs
 #'
 #' A schema is the shared, typed contract every adapter fills in. It declares
-#' what the input data means (layer, ID column, matrix orientation, spatial
-#' units) and what outputs must be produced. Validation is semantic — IDs,
-#' axes, units — not file-format; h5ad/csv reading is delegated to
-#' zellkonverter/anndataR outside pywork.
+#' what outputs must be produced and, optionally, what spatial coordinates
+#' the method consumes. Validation is semantic - IDs, declared dims, units -
+#' not file-format; h5ad/csv reading is delegated to zellkonverter/anndataR
+#' outside pywork. Every field of the schema is enforced by
+#' [pywork_validate_manifest()]; descriptive claims about the method (input
+#' layer, feature namespace, matrix orientation) belong in the adapter's
+#' params, not here.
 #'
-#' @param input_layer Data layer the method consumes: "counts" or
-#'   "normalized" (enum; new layers require a schema version bump).
-#' @param feature_id How feature IDs are namespaced: "symbol", "ensembl" or
-#'   "index" (enum). Adapters must not guess across namespaces.
-#' @param matrix Matrix orientation of the primary input: "cells_x_features"
-#'   or "features_x_cells". Used to sanity-check manifest-reported dims.
-#' @param id_column Name of the cell/spot ID column. IDs are written by the R
-#'   side to `inputs/cell_ids.txt`; the Python side must echo them in
-#'   `artifacts/<output>.ids` (one per line, row order of the output).
-#' @param spatial Optional `pywork_spatial()` spec; required for spatial
-#'   adapters, forbidden for non-spatial ones.
+#' @param spatial Optional `pywork_spatial()` spec. When given, the manifest
+#'   must echo the same `unit` and `coord_system`; when `NULL`, the manifest
+#'   must not carry a spatial block.
 #' @param outputs Named list of declared outputs. Each element is a list with
-#'   `kind` (e.g. "reduced_dim", "table", "graph_edges", "model"), `id_file`
-#'   (basename of the `.ids` file, or NULL for ID-less outputs) and optional
-#'   `min_rows`/`n_cols` expectations.
+#'   `id_file` (basename of the `.ids` file, or NULL for ID-less outputs),
+#'   optional `subset_ok` (logical; output IDs may be a subset of input IDs),
+#'   optional `min_rows` (lower bound on the output row count) and optional
+#'   exact `n_cols`. The validator checks `min_rows`/`n_cols` against `dims`
+#'   in the manifest when the manifest reports them.
 #'
 #' @return Object of class `"pywork_schema"`.
 #' @export
-pywork_schema <- function(input_layer = c("counts", "normalized"),
-                          feature_id = c("symbol", "ensembl", "index"),
-                          matrix = c("cells_x_features", "features_x_cells"),
-                          id_column = "cell_id",
-                          spatial = NULL,
-                          outputs = list()) {
+pywork_schema <- function(spatial = NULL, outputs = list()) {
     schema <- list(
         schema_version = 1L,
-        input_layer    = match.arg(input_layer),
-        feature_id     = match.arg(feature_id),
-        matrix         = match.arg(matrix),
-        id_column      = id_column,
         spatial        = spatial,
         outputs        = outputs
     )
@@ -49,21 +37,14 @@ pywork_schema <- function(input_layer = c("counts", "normalized"),
 #'   no auto-conversion in v1).
 #' @param coord_system Reference frame label, e.g. "pixel", "tissue",
 #'   "micron". Free-form but must match between R spec and manifest.
-#' @param spot_id_column Column in the spatial table carrying spot IDs; must
-#'   equal `id_column` of the parent schema for spot-level outputs.
-#' @param requires_graph Logical: does the method consume a neighbor graph?
 #'
 #' @return Object of class `"pywork_spatial"`.
 #' @export
 pywork_spatial <- function(unit = c("um", "px", "mm"),
-                           coord_system = "tissue",
-                           spot_id_column = "spot_id",
-                           requires_graph = FALSE) {
+                           coord_system = "tissue") {
     spec <- list(
-        unit            = match.arg(unit),
-        coord_system    = coord_system,
-        spot_id_column  = spot_id_column,
-        requires_graph  = isTRUE(requires_graph)
+        unit         = match.arg(unit),
+        coord_system = coord_system
     )
     class(spec) <- "pywork_spatial"
     spec
@@ -134,15 +115,21 @@ pywork_spatial <- function(unit = c("um", "px", "mm"),
     invisible(NULL)
 }
 
-# Validate a finished job's manifest + artifacts against a schema.
-# Exported for adapter authors and tests; pywork_collect calls it.
-#
-# @param manifest Parsed manifest.json (list).
-# @param jobdir Job directory containing artifacts/.
-# @param schema A `pywork_schema` object, or NULL to skip semantic checks
-#   (only structural manifest checks then).
-# @param input_ids character vector of input cell/spot IDs, or NULL to read
-#   `jobdir/inputs/cell_ids.txt`.
+#' Validate a finished job's manifest and artifacts against a schema
+#'
+#' Exported for adapter authors and tests; [pywork_collect()] calls it.
+#' Checks required manifest fields, schema_version, artifact existence,
+#' output ID sets (against `input_ids` or `inputs/cell_ids.txt`), declared
+#' `min_rows`/`n_cols`, and the spatial unit/coord_system contract.
+#'
+#' @param manifest Parsed manifest.json (list).
+#' @param jobdir Job directory containing artifacts/.
+#' @param schema A `pywork_schema` object, or NULL to skip schema checks
+#'   (only structural manifest checks and manifest-declared id_files are
+#'   checked then).
+#' @param input_ids Character vector of input cell/spot IDs, or NULL to
+#'   read `jobdir/inputs/cell_ids.txt`.
+#' @return TRUE invisibly; stops with an error on any violation.
 #' @export
 pywork_validate_manifest <- function(manifest, jobdir,
                                      schema = NULL, input_ids = NULL) {
@@ -155,6 +142,13 @@ pywork_validate_manifest <- function(manifest, jobdir,
             stop("pywork contract: manifest missing required field '", f, "'",
                  call. = FALSE)
         }
+    }
+    # Contract version: absent means schema v1 (older manifests); a value
+    # other than the version this validator understands is refused.
+    sv <- manifest$schema_version
+    if (!is.null(sv) && !identical(as.integer(sv), 1L)) {
+        stop("pywork contract: unsupported schema_version '", sv, "'",
+             call. = FALSE)
     }
     mouts <- .pywork_manifest_outputs(manifest)
     if (!length(mouts)) {
@@ -186,7 +180,13 @@ pywork_validate_manifest <- function(manifest, jobdir,
     # silently drop the ID contract). Without a schema, manifest-declared
     # id_files are checked as-is.
     check_one <- function(oname, id_file, subset_ok) {
-        if (is.null(id_file) || is.null(input_ids)) return(invisible(NULL))
+        if (is.null(id_file)) return(invisible(NULL))
+        if (is.null(input_ids)) {
+            stop("pywork contract: output '", oname,
+                 "' declares id_file '", id_file, "' but no input IDs ",
+                 "are available (inputs/cell_ids.txt missing and ",
+                 "input_ids = NULL)", call. = FALSE)
+        }
         ids_path <- file.path(art_dir, id_file)
         ids_out <- if (file.exists(ids_path)) {
             readLines(ids_path, warn = FALSE)
@@ -215,6 +215,25 @@ pywork_validate_manifest <- function(manifest, jobdir,
                      "' does not honour schema id_file '", spec$id_file, "'",
                      call. = FALSE)
             }
+            # Optional dims expectations from the schema: min_rows is a lower
+            # bound on the row count, n_cols is an exact column count. They
+            # are checked only when the manifest reports dims.
+            dims <- mout$dims
+            if (!is.null(dims) && is.list(dims)) {
+                if (!is.null(spec$min_rows) && !is.null(dims$n_rows) &&
+                    dims$n_rows < spec$min_rows) {
+                    stop("pywork contract: output '", nm, "' has ",
+                         dims$n_rows, " rows, schema requires at least ",
+                         spec$min_rows, call. = FALSE)
+                }
+                if (!is.null(spec$n_cols) && !is.null(dims$n_cols) &&
+                    !identical(as.integer(dims$n_cols),
+                               as.integer(spec$n_cols))) {
+                    stop("pywork contract: output '", nm, "' has ",
+                         dims$n_cols, " columns, schema requires ",
+                         spec$n_cols, call. = FALSE)
+                }
+            }
             check_one(nm, spec$id_file %||% mout$id_file,
                       mout$subset_ok %||% spec$subset_ok)
         }
@@ -235,14 +254,21 @@ pywork_validate_manifest <- function(manifest, jobdir,
             }
             sp_m <- manifest$spatial
             if (!identical(sp_m$unit, schema$spatial$unit)) {
-                stop("pywork contract: spatial unit mismatch — schema '",
+                stop("pywork contract: spatial unit mismatch - schema '",
                      schema$spatial$unit, "' vs manifest '", sp_m$unit,
                      "'", call. = FALSE)
             }
             if (!identical(sp_m$coord_system, schema$spatial$coord_system)) {
-                stop("pywork contract: coord_system mismatch — schema '",
+                stop("pywork contract: coord_system mismatch - schema '",
                      schema$spatial$coord_system, "' vs manifest '",
                      sp_m$coord_system, "'", call. = FALSE)
+            }
+        } else {
+            # "forbidden for non-spatial ones": if the schema declares no
+            # spatial block, the manifest must not carry one either.
+            if (!is.null(manifest$spatial)) {
+                stop("pywork contract: manifest declares spatial but ",
+                     "schema has none", call. = FALSE)
             }
         }
     }

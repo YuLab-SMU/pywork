@@ -1,17 +1,14 @@
 test_that("schema constructors produce typed objects", {
-    s <- pywork_schema(input_layer = "counts", feature_id = "symbol",
-                       matrix = "cells_x_features", id_column = "cell_id",
-                       spatial = NULL,
-                       outputs = list(latent = list(kind = "reduced_dim",
-                                                    id_file = "latent.ids")))
+    s <- pywork_schema(spatial = NULL,
+                       outputs = list(latent = list(id_file = "latent.ids")))
     expect_s3_class(s, "pywork_schema")
-    expect_identical(s$input_layer, "counts")
-    expect_identical(s$matrix, "cells_x_features")
+    expect_identical(s$schema_version, 1L)
+    expect_identical(s$outputs$latent$id_file, "latent.ids")
 
-    sp <- pywork_spatial(unit = "um", coord_system = "tissue",
-                         spot_id_column = "spot_id")
+    sp <- pywork_spatial(unit = "um", coord_system = "tissue")
     expect_s3_class(sp, "pywork_spatial")
     expect_identical(sp$unit, "um")
+    expect_identical(sp$coord_system, "tissue")
 
     expect_error(pywork_spatial(unit = "furlong"), "arg")
 })
@@ -28,15 +25,13 @@ test_that("validate_manifest accepts a well-formed job", {
         job_id = "t1", adapter = "mock", python = "3.12",
         outputs = list(list(name = "latent",
                             path = "artifacts/latent.csv",
-                            kind = "reduced_dim",
                             id_file = "latent.ids",
                             subset_ok = FALSE))
     )
     jsonlite::write_json(manifest, file.path(jobdir, "manifest.json"),
                          auto_unbox = TRUE)
 
-    schema <- pywork_schema(outputs = list(latent = list(kind = "reduced_dim",
-                                                         id_file = "latent.ids")))
+    schema <- pywork_schema(outputs = list(latent = list(id_file = "latent.ids")))
     expect_true(pywork_validate_manifest(
         jsonlite::read_json(file.path(jobdir, "manifest.json"),
                             simplifyVector = TRUE),

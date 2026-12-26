@@ -22,7 +22,6 @@
         job_id = "mock", adapter = "mock", python = "3.12",
         outputs = list(list(name = "latent",
                             path = "artifacts/latent.csv",
-                            kind = "reduced_dim",
                             id_file = if (drop_ids) NULL else "latent.ids",
                             subset_ok = subset_ok))),
         manifest_extra)
@@ -35,8 +34,7 @@
 }
 
 .base_schema <- function(spatial = NULL) {
-    pywork_schema(outputs = list(latent = list(kind = "reduced_dim",
-                                               id_file = "latent.ids")),
+    pywork_schema(outputs = list(latent = list(id_file = "latent.ids")),
                   spatial = spatial)
 }
 
@@ -93,8 +91,8 @@ test_that("spatial coord_system mismatch is rejected", {
 
 test_that("schema-required output absent from manifest is rejected", {
     schema <- pywork_schema(outputs = list(
-        latent = list(kind = "reduced_dim", id_file = "latent.ids"),
-        graph  = list(kind = "graph_edges", id_file = NULL)))
+        latent = list(id_file = "latent.ids"),
+        graph  = list(id_file = NULL)))
     m <- .mock_jobdir()  # manifest only has latent
     expect_error(pywork_validate_manifest(m$manifest, m$jobdir,
                                           schema = schema),
@@ -106,4 +104,45 @@ test_that("missing artifact file is rejected", {
     expect_error(pywork_validate_manifest(m$manifest, m$jobdir,
                                           schema = .base_schema()),
                  "artifact missing")
+})
+
+test_that("manifest spatial block is rejected when schema has none", {
+    m <- .mock_jobdir(spatial_manifest = list(unit = "um",
+                                              coord_system = "tissue"))
+    expect_error(pywork_validate_manifest(m$manifest, m$jobdir,
+                                          schema = .base_schema()),
+                 "spatial")
+})
+
+test_that("id_file declared but input IDs unavailable is rejected", {
+    m <- .mock_jobdir()
+    unlink(file.path(m$jobdir, "inputs", "cell_ids.txt"))
+    expect_error(pywork_validate_manifest(m$manifest, m$jobdir,
+                                          schema = .base_schema()),
+                 "no input IDs")
+})
+
+test_that("schema min_rows and n_cols are enforced when dims reported", {
+    jd <- tempfile("pywork-dims"); dir.create(file.path(jd, "artifacts"),
+                                              recursive = TRUE)
+    dir.create(file.path(jd, "inputs"))
+    writeLines(c("c1", "c2"), file.path(jd, "inputs", "cell_ids.txt"))
+    writeLines(c("c1", "c2"), file.path(jd, "artifacts", "o.ids"))
+    writeLines("x", file.path(jd, "artifacts", "o.csv"))
+    manifest <- list(job_id = "d", adapter = "m", python = "3",
+                     outputs = list(list(
+                         name = "o", path = "artifacts/o.csv",
+                         id_file = "o.ids",
+                         dims = list(n_rows = 2, n_cols = 3))))
+    ok <- pywork_schema(outputs = list(o = list(
+        id_file = "o.ids", min_rows = 2, n_cols = 3)))
+    expect_true(pywork_validate_manifest(manifest, jd, schema = ok))
+    bad_rows <- pywork_schema(outputs = list(o = list(
+        id_file = "o.ids", min_rows = 5)))
+    expect_error(pywork_validate_manifest(manifest, jd, schema = bad_rows),
+                 "at least 5")
+    bad_cols <- pywork_schema(outputs = list(o = list(
+        id_file = "o.ids", n_cols = 4)))
+    expect_error(pywork_validate_manifest(manifest, jd, schema = bad_cols),
+                 "columns")
 })

@@ -1,3 +1,46 @@
+# pywork 0.1.0.011
+
+* Contract hardening after code + design audit:
+  - `pywork_schema()` trimmed to the fields the validator enforces
+    (`spatial`, `outputs[].id_file/subset_ok/min_rows/n_cols`); decorative
+    `input_layer`/`feature_id`/`matrix`/`id_column` and `kind` removed.
+    `min_rows`/`n_cols` are now checked against manifest `dims`.
+  - the validator rejects a manifest spatial block when the schema has
+    none, and rejects an output declaring `id_file` when no input IDs are
+    available (missing `inputs/cell_ids.txt`).
+  - manifest carries `schema_version` (written by `write_manifest()`,
+    unknown versions refused); `write_manifest()` refuses to write while a
+    declared output or `.ids` sidecar is missing on disk.
+  - `pywork_read_table(ids=)` requires the artifact's row IDs to match
+    `ids` exactly (no missing, no extra rows); `id_col = NULL` with `ids`
+    gives a clear error.
+  - `pywork_jobdir(prefix)` allocates a unique job directory whose name is
+    the job id, so `pywork_attach(id)` works for adapter jobs; submitting
+    into a directory that already holds a `manifest.json` is refused.
+  - `pywork_submit()` writes `job.json` after process start (pid present
+    from the beginning); `.pywork_jobs` registry entries are dropped on
+    terminal states.
+* Detached job fate is exact: every job runs under a launcher that records
+  the adapter pid (`logs/child.pid`) and exit code (`logs/exit_code`);
+  `pywork_attach()` treats manifest + exit 0 (or no recorded code) as
+  success and a non-zero exit as failure; cancel on a ref signals launcher
+  and child.
+* New job management API: `pywork_jobs()` (summary data.frame) and
+  `pywork_job_delete(job, force = FALSE)` (refuses non-job dirs and
+  running jobs unless `force`).
+* New `pywork_python_lib()` for running adapter scripts standalone
+  (`PYTHONPATH=$(Rscript -e 'cat(pywork::pywork_python_lib())') python ...`).
+* Cross-platform (Linux/macOS/Windows): process liveness/signalling via
+  the `ps` package (Windows cancel degrades to terminate), venv layouts
+  `bin/python3` and `Scripts/python.exe` both recognised, launcher
+  Windows-safe. Fixes two env-resolution bugs: venv python symlinks were
+  resolved to the base interpreter (losing site-packages) and an env
+  directory could be mistaken for a python executable.
+* pywork no longer knows downstream env names (sclet adapters resolve
+  their own env to a python path); README/docs updated, man pages
+  generated (R CMD check: OK), GitHub Actions matrix for
+  ubuntu/macos/windows added.
+
 # pywork 0.1.0.010
 
 * Python-side adapter helpers, auto-injected: `inst/python/pywork/`

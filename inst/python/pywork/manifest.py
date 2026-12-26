@@ -13,7 +13,7 @@ Usage:
                              "sha256": sha256_file(a.data),
                              "n_rows": adata.n_obs, "n_cols": adata.n_vars}},
         outputs=[{"name": "latent", "path": rel_path(a.out),
-                  "kind": "reduced_dim", "id_file": "latent.ids",
+                  "id_file": "latent.ids",
                   "subset_ok": False,
                   "dims": {"n_rows": int(latent.shape[0]),
                            "n_cols": int(latent.shape[1])}}],
@@ -45,7 +45,8 @@ def rel_path(path):
 
 def write_manifest(path, *, adapter, adapter_version="0.1.0", device="cpu",
                    params=None, inputs=None, outputs=None, spatial=None,
-                   packages=None, timings=None, job_id=None, extra=None):
+                   packages=None, timings=None, job_id=None, extra=None,
+                   schema_version=1):
     """Write contract manifest.json. Returns the manifest dict.
 
     Required contract fields (job_id, adapter, python, outputs) are always
@@ -57,6 +58,7 @@ def write_manifest(path, *, adapter, adapter_version="0.1.0", device="cpu",
         "job_id": job_id or wd.name,
         "adapter": adapter,
         "adapter_version": adapter_version,
+        "schema_version": int(schema_version),
         "python": sys.version.split()[0],
         "packages": packages or {},
         "device": device,
@@ -68,5 +70,17 @@ def write_manifest(path, *, adapter, adapter_version="0.1.0", device="cpu",
     }
     if extra:
         manifest.update(extra)
+    # The manifest is the success marker: refuse to write it while a
+    # declared output (or its .ids sidecar) is not on disk yet, so an
+    # adapter that writes the manifest too early fails loudly here.
+    for o in manifest["outputs"]:
+        p = o.get("path")
+        if p and not Path(p).exists():
+            raise FileNotFoundError(
+                f"write_manifest: declared output missing: {p}")
+        idf = o.get("id_file")
+        if idf and not (Path("artifacts") / idf).exists():
+            raise FileNotFoundError(
+                f"write_manifest: declared id_file missing: artifacts/{idf}")
     Path(path).write_text(json.dumps(manifest, indent=2))
     return manifest

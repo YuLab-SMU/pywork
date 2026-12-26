@@ -21,7 +21,8 @@ pywork_env_list <- function() {
     root <- pywork_env_root()
     dirs <- list.dirs(root, recursive = FALSE, full.names = TRUE)
     ok <- dirs[file.exists(file.path(dirs, "pywork-env.json")) |
-               file.exists(file.path(dirs, "bin", "python3"))]
+               vapply(dirs, function(d) !is.null(.pywork_env_python(d)),
+                      logical(1))]
     setNames(ok, basename(ok))
 }
 
@@ -67,8 +68,11 @@ pywork_env_create <- function(name, packages = character(),
     rc <- run("venv", "--python", python, dir)
     if (rc != 0) stop("uv venv failed for '", name, "'", call. = FALSE)
 
-    py <- file.path(dir, "bin", "python3")
-    if (!file.exists(py)) py <- file.path(dir, "bin", "python")
+    py <- .pywork_env_python(dir)
+    if (is.null(py)) {
+        stop("uv venv did not produce a python executable in '", dir, "'",
+             call. = FALSE)
+    }
     if (length(packages)) {
         rc <- run("pip", "install", "--python", py, packages)
         if (rc != 0) {

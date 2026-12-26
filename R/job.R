@@ -9,7 +9,7 @@
 #'   `system.file("adapters", package = "pywork")`).
 #' @param args Character vector of extra CLI args appended after `script`.
 #' @param env Environment spec: python binary path, env directory
-#'   (`<env>/bin/python3`), or a named sclet environment. See [pywork_python()].
+#'   (`<env>/bin/python3`), or a named pywork-managed env. See [pywork_python()].
 #' @param params Named list recorded into job.json for provenance (seed,
 #'   epochs, device, ...). Not passed to the script; scripts read their own
 #'   args. Kept for the manifest/audit trail.
@@ -34,12 +34,47 @@ pywork_submit <- function(script, args = character(), env = NULL,
     python <- pywork_python(env)
     envdir <- .pywork_envdir(env)
 
-    id <- .pywork_new_job_id()
-    if (is.null(jobdir)) jobdir <- file.path(pywork_job_root(), id)
+    if (is.null(jobdir)) {
+        id <- .pywork_new_job_id()
+        jobdir <- file.path(pywork_job_root(), id)
+    } else {
+        jobdir <- normalizePath(jobdir, mustWork = FALSE)
+        # the job id is the directory name, so pywork_attach(id) can find
+        # jobs under the job root (adapters allocate dirs with pywork_jobdir())
+        id <- basename(jobdir)
+    }
+    if (file.exists(file.path(jobdir, "manifest.json"))) {
+        stop("jobdir '", jobdir, "' already contains a manifest.json from ",
+             "a finished job; use a fresh jobdir", call. = FALSE)
+    }
     dir.create(file.path(jobdir, "inputs"),  recursive = TRUE, showWarnings = FALSE)
     dir.create(file.path(jobdir, "artifacts"), recursive = TRUE, showWarnings = FALSE)
     dir.create(file.path(jobdir, "logs"),      recursive = TRUE, showWarnings = FALSE)
 
+    out_f <- stdout_file %||% file.path(jobdir, "logs", "stdout.log")
+    err_f <- stderr_file %||% file.path(jobdir, "logs", "stderr.log")
+
+    # Run the adapter under the launcher so the child's exit code is written
+    # to logs/exit_code (and its pid to logs/child.pid) even after R is gone.
+    launcher <- system.file("python", "pywork", "launcher.py",
+                            package = "pywork")
+    cmd <- if (nzchar(launcher) && file.exists(launcher)) {
+        c(launcher, normalizePath(script), args)
+    } else {
+        c(normalizePath(script), args)
+    }
+    proc <- processx::process$new(
+        python,
+        cmd,
+        stdout = out_f, stderr = err_f,
+        env    = .pywork_clean_env(envdir),
+        wd     = jobdir,
+        cleanup = !isTRUE(detach)
+    )
+
+    # Write job.json after the process starts so the pid is in the file
+    # from the beginning: if R is killed right after submit, attach() can
+    # still see the job is alive instead of reading pid = NA.
     job_json <- list(
         job_id   = id,
         script   = normalizePath(script),
@@ -47,30 +82,18 @@ pywork_submit <- function(script, args = character(), env = NULL,
         env      = if (is.null(env)) "<PATH>" else as.character(env),
         params   = params,
         detach   = isTRUE(detach),
-        status   = "submitted",
+        status   = "running",
         submitted_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-        pid      = NA_integer_
+        pid      = proc$get_pid()
     )
     .pywork_write_json(file.path(jobdir, "job.json"), job_json)
-
-    out_f <- stdout_file %||% file.path(jobdir, "logs", "stdout.log")
-    err_f <- stderr_file %||% file.path(jobdir, "logs", "stderr.log")
-
-    proc <- processx::process$new(
-        python,
-        c(normalizePath(script), args),
-        stdout = out_f, stderr = err_f,
-        env    = .pywork_clean_env(envdir),
-        wd     = jobdir,
-        cleanup = !isTRUE(detach)
-    )
 
     job <- list(id = id, dir = normalizePath(jobdir), script = script,
                 python = python, env = env, params = params, proc = proc,
                 started_at = Sys.time())
     class(job) <- "pywork_job"
     .pywork_jobs[[id]] <- job
-    # refresh status once so job.json reflects "running" + pid
+    # refresh status once in case the process already exited
     invisible(pywork_status(job))
     job
 }
@@ -118,6 +141,9 @@ pywork_status <- function(job) {
         # detach handle on terminal states
         if (status %in% c("succeeded", "failed", "cancelled")) {
             try(proc$finalize(), silent = TRUE)
+            if (exists(job$id, envir = .pywork_jobs, inherits = FALSE)) {
+                rm(list = job$id, envir = .pywork_jobs)
+            }
         }
     }
     status
@@ -184,23 +210,26 @@ pywork_logs <- function(job, tail = 50L, stream = c("stdout", "stderr", "both"))
 #' @export
 pywork_cancel <- function(job, grace = 10) {
     if (inherits(job, "pywork_job_ref")) {
-        # No processx handle: signal the pid directly.
-        if (!.pywork_pid_alive(job$pid)) {
+        # No processx handle: signal the launcher and its recorded adapter
+        # child directly.
+        if (!.pywork_ref_alive(job)) {
             return(invisible(pywork_status(job)))
         }
-        .pywork_signal(job$pid, "INT")
+        .pywork_signal_ref(job, "INT")
         t0 <- Sys.time()
-        while (.pywork_pid_alive(job$pid) &&
+        while (.pywork_ref_alive(job) &&
                as.numeric(difftime(Sys.time(), t0, units = "secs")) < grace) {
             Sys.sleep(0.2)
         }
-        if (.pywork_pid_alive(job$pid)) {
-            .pywork_signal(job$pid, "KILL")
+        if (.pywork_ref_alive(job)) {
+            .pywork_signal_ref(job, "KILL")
             Sys.sleep(0.5)
         }
         js <- .pywork_read_json(file.path(job$dir, "job.json"))
-        if (!.pywork_pid_alive(job$pid)) {
+        if (!.pywork_ref_alive(job)) {
             js$status <- "cancelled"
+            ec <- .pywork_read_exit_code(job$dir)
+            if (!is.null(ec)) js$exit_code <- ec
             js$finished_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
         } else {
             js$status <- "cleanup_incomplete"
@@ -210,10 +239,12 @@ pywork_cancel <- function(job, grace = 10) {
     }
     proc <- job$proc
     if (!proc$is_alive()) {
-        pywork_status(job)
         return(invisible(pywork_status(job)))
     }
-    proc$interrupt()
+    # SIGINT path (graceful KeyboardInterrupt in python). On some platforms
+    # (Windows console semantics) interrupt may not be deliverable; the
+    # kill_tree below is the fallback after the grace period.
+    try(proc$interrupt(), silent = TRUE)
     t0 <- Sys.time()
     while (proc$is_alive() &&
            as.numeric(difftime(Sys.time(), t0, units = "secs")) < grace) {
@@ -262,11 +293,10 @@ pywork_collect <- function(job, schema = NULL, input_ids = NULL) {
     pywork_validate_manifest(manifest, dir, schema = schema,
                              input_ids = input_ids)
     mouts <- .pywork_manifest_outputs(manifest)
+    # validation above guarantees every declared output has a path that
+    # exists under the jobdir
     arts <- lapply(mouts, function(o) {
-        p <- file.path(dir, o$path %||% file.path("artifacts", o$name))
-        if (!file.exists(p)) p <- file.path(dir, "artifacts",
-                                            sub("^artifacts/", "", o$path %||% ""))
-        normalizePath(p, mustWork = FALSE)
+        normalizePath(file.path(dir, o$path), mustWork = FALSE)
     })
     names(arts) <- vapply(mouts,
                           function(o) o$name %||% o$path %||% "output",

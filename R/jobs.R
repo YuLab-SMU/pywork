@@ -1,0 +1,103 @@
+# Job directory management: listing and deletion.
+
+#' List pywork jobs
+#'
+#' Reads every job directory under the job root and returns a summary
+#' table (from `job.json`, plus the adapter name from `manifest.json` when
+#' present). Read-only: statuses are the recorded ones; a detached job
+#' whose process died is reconciled by [pywork_attach()] /
+#' [pywork_status()], not here.
+#'
+#' @param root Jobs root directory; default [pywork_job_root()].
+#' @return data.frame with columns `id`, `dir`, `status`, `exit_code`,
+#'   `submitted_at`, `finished_at`, `adapter`; one row per job, newest
+#'   first.
+#' @export
+pywork_jobs <- function(root = pywork_job_root()) {
+    empty <- data.frame(id = character(), dir = character(),
+                        status = character(), exit_code = integer(),
+                        submitted_at = character(), finished_at = character(),
+                        adapter = character(), stringsAsFactors = FALSE)
+    dirs <- list.dirs(root, recursive = FALSE, full.names = TRUE)
+    rows <- lapply(dirs, function(d) {
+        js <- .pywork_read_json(file.path(d, "job.json"))
+        if (is.null(js)) return(NULL)
+        adapter <- NA_character_
+        mf <- file.path(d, "manifest.json")
+        if (file.exists(mf)) {
+            m <- .pywork_read_json(mf)
+            adapter <- m$adapter %||% NA_character_
+        }
+        data.frame(id = js$job_id %||% basename(d),
+                   dir = d,
+                   status = js$status %||% "unknown",
+                   exit_code = if (is.null(js$exit_code)) NA_integer_
+                               else as.integer(js$exit_code),
+                   submitted_at = js$submitted_at %||% NA_character_,
+                   finished_at = js$finished_at %||% NA_character_,
+                   adapter = adapter,
+                   stringsAsFactors = FALSE)
+    })
+    rows <- Filter(Negate(is.null), rows)
+    if (!length(rows)) return(empty)
+    out <- do.call(rbind, rows)
+    out <- out[order(out$submitted_at, decreasing = TRUE, na.last = TRUE),
+               , drop = FALSE]
+    rownames(out) <- NULL
+    out
+}
+
+#' Delete a pywork job directory
+#'
+#' Removes a job directory (inputs, artifacts, logs, job.json,
+#' manifest.json). Only directories containing a `job.json` are accepted,
+#' so a mistyped path cannot delete unrelated data. A running job is
+#' refused unless `force = TRUE`, in which case its process tree is
+#' killed first.
+#'
+#' @param job A `pywork_job` handle, `pywork_job_ref`, job directory, or
+#'   job id.
+#' @param force If TRUE, kill a still-running job before deleting.
+#' @return The deleted directory path, invisibly.
+#' @export
+pywork_job_delete <- function(job, force = FALSE) {
+    dir <- if (is.character(job)) {
+        if (dir.exists(job)) job else file.path(pywork_job_root(), job)
+    } else job$dir
+    dir <- normalizePath(dir, mustWork = FALSE)
+    if (!dir.exists(dir) || !file.exists(file.path(dir, "job.json"))) {
+        stop("not a pywork job directory: '", dir, "'", call. = FALSE)
+    }
+    js <- .pywork_read_json(file.path(dir, "job.json"))
+    jid <- js$job_id %||% basename(dir)
+    pid <- js$pid %||% NA_integer_
+
+    is_handle <- inherits(job, "pywork_job") &&
+        !inherits(job, "pywork_job_ref")
+    alive <- if (is_handle) {
+        isTRUE(job$proc$is_alive())
+    } else {
+        .pywork_ref_alive(list(dir = dir, pid = pid))
+    }
+    if (alive) {
+        if (!isTRUE(force)) {
+            stop("job '", basename(dir), "' is still running; ",
+                 "call pywork_cancel() first or pass force = TRUE",
+                 call. = FALSE)
+        }
+        if (is_handle) {
+            job$proc$kill_tree()
+        } else {
+            .pywork_signal_ref(list(dir = dir, pid = pid), "KILL")
+        }
+        Sys.sleep(0.3)
+    }
+    unlink(dir, recursive = TRUE, force = TRUE)
+    if (dir.exists(dir)) {
+        stop("failed to delete '", dir, "'", call. = FALSE)
+    }
+    if (exists(jid, envir = .pywork_jobs, inherits = FALSE)) {
+        rm(list = jid, envir = .pywork_jobs)
+    }
+    invisible(dir)
+}
