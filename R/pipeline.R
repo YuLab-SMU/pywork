@@ -89,7 +89,8 @@ pywork_failure_reason <- function(job, tail = 20L) {
 
 #' Read a tabular artifact produced by a pywork job
 #'
-#' Thin wrapper over `read.csv` for `csv`/`csv.gz` artifacts: first column
+#' Thin wrapper over `read.csv` for `csv`/`csv.gz` artifacts (other formats
+#' — parquet, h5ad — are read with their own packages): first column
 #' becomes row names, column names are preserved verbatim. When `ids` is
 #' given the table is re-indexed to that ID order — the job contract has
 #' already validated the ID set, so a mismatch here means adapter bug.

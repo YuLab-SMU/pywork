@@ -1,3 +1,10 @@
+# pywork 0.1.0.007
+
+* pywork_read_table()/pywork_read_matrix() docstring: clarify csv/csv.gz
+  scope (other formats use their own readers). Protocol review round 2
+  concluded no further API changes needed — remaining adapter
+  boilerplate is method-specific by design.
+
 # pywork 0.1.0.006
 
 * New high-level pipeline API for downstream adapters:
