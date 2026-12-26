@@ -1,3 +1,13 @@
+# pywork 0.1.0.004
+
+* Architecture correction: pywork is protocol + runtime + docs only.
+  The scVI adapter moved to sclet (`sclet_pywork_run_scvi()` +
+  `inst/adapters/scvi_job.py`); `engine = "pywork"` in
+  `RunIntegration()` now calls the sclet-side adapter.
+* New `docs/adapters.md`: the adapter authoring protocol (job dir
+  layout, manifest.json spec, .ids contract, schema declaration, env
+  spec, testing requirements) for downstream packages.
+
 # pywork 0.1.0.003
 
 * `epochs = NULL` default now omits `--epochs` so scvi-tools' own
