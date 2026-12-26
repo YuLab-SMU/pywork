@@ -1,3 +1,9 @@
+# pywork 0.1.0.005
+
+* docs/adapters.md: sclet's cell2location adapter added as the second
+  reference implementation (first `kind = "table"` output, first
+  multi-input/multi-hour GPU job through the contract).
+
 # pywork 0.1.0.004
 
 * Architecture correction: pywork is protocol + runtime + docs only.

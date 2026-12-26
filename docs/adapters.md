@@ -4,9 +4,12 @@ pywork is a **protocol + runtime**, not a method library. It provides the
 job lifecycle, the file contract, the schema validator, and environment
 resolution. **Adapters live in downstream packages** — the package that owns
 the method ships its own R function and Python script. This document is the
-contract an adapter must satisfy; sclet's scVI adapter
-(`sclet:::sclet_pywork_run_scvi` + `sclet/inst/adapters/scvi_job.py`) is the
-reference implementation.
+contract an adapter must satisfy; sclet's adapters are the reference
+implementations — `sclet:::sclet_pywork_run_scvi` (single-cell, h5ad in /
+latent csv.gz out) and `sclet:::sclet_pywork_run_c2l` (spatial
+deconvolution, two h5ad inputs / abundance table out, first real user of
+the `kind = "table"` output and the detached-job path for a multi-hour
+GPU job).
 
 ## 1. What an adapter is
 
