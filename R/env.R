@@ -26,26 +26,22 @@ pywork_env_list <- function() {
     setNames(ok, basename(ok))
 }
 
-# system2() takes "NAME=value" strings, unlike processx$new(env=) which
-# takes a named vector. Clearing LD_LIBRARY_PATH prevents venv pythons from
-# resolving the system libpython instead of their own.
-.pywork_env_assign <- function(v) paste0(names(v), "=", v)
+# Use processx::run with a named vector for env: unlike system2(env=),
+# this works identically on Windows and POSIX (no shell "NAME=value" prefix).
+# Clearing LD_LIBRARY_PATH prevents venv pythons from resolving the system
+# libpython instead of their own.
+.pywork_process_env <- function(py = NULL) .pywork_clean_env(.pywork_envdir(py))
 
 # Run uv, capturing output when needed.
 .pywork_uv_run <- function(uv, args, quiet = FALSE, capture = FALSE) {
-    clean <- .pywork_env_assign(.pywork_clean_env(NULL))
-    if (capture) {
-        out <- suppressWarnings(system2(uv, args, env = clean, stdout = TRUE,
-                                        stderr = if (quiet) FALSE else TRUE))
-        attr(out, "status")
-        list(status = attr(out, "status") %||% 0L, stdout = as.character(out))
-    } else if (quiet) {
-        list(status = system2(uv, args, env = clean,
-                              stdout = FALSE, stderr = FALSE),
-             stdout = character())
-    } else {
-        list(status = system2(uv, args, env = clean), stdout = character())
-    }
+    res <- tryCatch(
+        processx::run(uv, args, env = .pywork_process_env(),
+                      stdout = if (capture) "|" else NULL,
+                      stderr = if (capture && !quiet) "|" else NULL,
+                      error_on_status = FALSE),
+        error = function(e) NULL)
+    if (is.null(res)) return(list(status = 1L, stdout = character()))
+    list(status = res$status, stdout = trimws(res$stdout))
 }
 
 # Exact versions of installed packages (pip freeze format).
@@ -56,11 +52,14 @@ pywork_env_list <- function() {
 
 # Python version of an env's interpreter (major.minor.patch).
 .pywork_py_version <- function(py) {
-    out <- tryCatch(system2(py, c("-c",
-        shQuote("import sys; print('.'.join(map(str, sys.version_info[:3])))")),
-        env = .pywork_env_assign(.pywork_clean_env(.pywork_envdir(py))),
-        stdout = TRUE, stderr = FALSE), error = function(e) character())
-    if (length(out)) trimws(out[1]) else NA_character_
+    res <- tryCatch(
+        processx::run(py, c("-c",
+            "import sys; print('.'.join(map(str, sys.version_info[:3])))"),
+            env = .pywork_process_env(py), error_on_status = FALSE),
+        error = function(e) NULL)
+    if (is.null(res) || res$status != 0L) return(NA_character_)
+    out <- trimws(res$stdout)
+    if (length(out)) out[1] else NA_character_
 }
 
 #' Export exact package versions from an environment as a lock file

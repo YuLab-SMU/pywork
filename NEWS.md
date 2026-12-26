@@ -1,3 +1,9 @@
+# pywork 0.1.0.018
+
+* Windows CI fix: env helper subprocesses now go through `processx::run()`
+  with a named env vector instead of `system2(env = "NAME=value")`, which
+  only works under POSIX shells and broke `uv venv` on Windows.
+
 # pywork 0.1.0.017
 
 * v2 contracts support `format = "parquet"` outputs: the runner writes
