@@ -33,7 +33,8 @@ pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
 #' @param path Output path relative to the job dir (e.g.
 #'   `"artifacts/latent.csv.gz"`).
 #' @param format `"csv"` or `"tsv"`. Inferred from extension when NULL
-#'   (`.tsv` / `.tab` -> tsv, otherwise csv; `.gz` suffix ignored).
+#'   (`.parquet` -> parquet, `.tsv` / `.tab` -> tsv, otherwise csv;
+#'   `.gz` suffix ignored).
 #' @param ids ID contract: `"input"` (row IDs must equal the job's input
 #'   IDs exactly), `"self"` (output carries its own row IDs), or NULL
 #'   (no row ID contract, e.g. ligand-receptor tables).
@@ -51,9 +52,10 @@ pywork_output <- function(path, format = NULL, ids = NULL,
     }
     if (is.null(format)) {
         base <- sub("\\.gz$", "", tolower(path))
-        format <- if (grepl("\\.(tsv|tab)(\\.|$)", base)) "tsv" else "csv"
+        format <- if (grepl("\\.parquet$", base)) "parquet" else if (
+            grepl("\\.(tsv|tab)(\\.|$)", base)) "tsv" else "csv"
     }
-    format <- match.arg(format, c("csv", "tsv"))
+    format <- match.arg(format, c("csv", "tsv", "parquet"))
     if (!is.null(ids)) ids <- match.arg(ids, c("input", "self"))
     desc <- list(path = .pywork_fwd(path), format = format, ids = ids)
     if (!is.null(id_col)) {
@@ -276,6 +278,21 @@ pywork_contract_write <- function(contract, jobdir) {
 # ---- validation (independent R-side check of delivery vs contract) ----------
 
 .pywork_read_id_col <- function(path, format, id_col) {
+    if (identical(format, "parquet")) {
+        if (!requireNamespace("arrow", quietly = TRUE)) {
+            stop("reading parquet artifacts requires the 'arrow' package",
+                 call. = FALSE)
+        }
+        d <- arrow::read_parquet(path)
+        nm <- if (is.character(id_col)) id_col else if (is.numeric(id_col))
+            names(d)[as.integer(id_col) + 1L] else
+            if ("id" %in% names(d)) "id" else names(d)[1]
+        if (is.null(nm) || !(nm %in% names(d))) {
+            stop("pywork contract: id_col '", nm, "' absent from '",
+                 basename(path), "'", call. = FALSE)
+        }
+        return(as.character(d[[nm]]))
+    }
     sep <- if (identical(format, "tsv")) "\t" else ","
     is_gz <- grepl("\\.gz$", path)
     con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")
@@ -306,6 +323,16 @@ pywork_contract_write <- function(contract, jobdir) {
 }
 
 .pywork_file_dims <- function(path, format, id_col, ids = NULL) {
+    if (identical(format, "parquet")) {
+        if (!requireNamespace("arrow", quietly = TRUE)) {
+            stop("reading parquet artifacts requires the 'arrow' package",
+                 call. = FALSE)
+        }
+        d <- arrow::read_parquet(path)
+        has_id <- !is.null(ids) || !is.null(id_col) ||
+            "id" %in% names(d)
+        return(c(nrow(d), max(ncol(d) - as.integer(has_id), 0L)))
+    }
     sep <- if (identical(format, "tsv")) "\t" else ","
     is_gz <- grepl("\\.gz$", path)
     con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")

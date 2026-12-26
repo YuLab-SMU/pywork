@@ -183,6 +183,44 @@ test_that("v2 directory inputs use composite SHA-256 and detect tampering", {
     expect_error(pywork_run_contract(ct2, jobdir = x2$root), "sha256 mismatch")
 })
 
+test_that("v2 parquet output roundtrips between Python and R with ID checks", {
+    skip_on_cran()
+    skip_if_not(requireNamespace("arrow", quietly = TRUE), "arrow not installed")
+    has_pa <- function(p) file.exists(p) &&
+        system2(p, c("-c", shQuote("import pyarrow")),
+                stdout = FALSE, stderr = FALSE) == 0L
+    py_cand <- Sys.getenv("PYWORK_TEST_PARQUET_PY", unset = "")
+    if (!nzchar(py_cand) || !has_pa(py_cand)) {
+        py_cand <- ""
+        for (d in list.files(path.expand("~/.cache/R/sclet/envs"),
+                             full.names = TRUE)) {
+            p <- file.path(d, "bin", "python3")
+            if (has_pa(p)) { py_cand <- p; break }
+        }
+    }
+    skip_if(!nzchar(py_cand), "no python with pyarrow available")
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "matrix_job.py", package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output("artifacts/latent.parquet",
+                                              ids = "input", min_rows = 1, n_cols = 2)),
+        params = list(scale = 3), input_ids = x$ids,
+        adapter = "example-parquet", root = x$root)
+    res <- pywork_run_contract(ct, env = py_cand, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_identical(pywork:::.pywork_manifest_outputs(res$manifest)[[1]]$format,
+                     "parquet")
+    lat <- pywork::pywork_read_matrix(res$artifacts$latent, ids = x$ids)
+    expect_identical(rownames(lat), x$ids)
+    expect_equal(unname(lat[, 1]), c(3, 6, 9, 12))
+    # Tamper with one ID in the parquet artifact -> R-side validator rejects
+    df <- as.data.frame(arrow::read_parquet(res$artifacts$latent))
+    df$id[2] <- "cellX"
+    arrow::write_parquet(df, res$artifacts$latent)
+    expect_error(pywork::pywork_collect(res$jobdir), "row IDs differ from input IDs")
+})
+
 test_that("v2 env_verify gates execution and records environment fingerprint", {
     skip_on_cran()
     x <- .make_matrix_inputs()

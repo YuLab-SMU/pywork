@@ -20,11 +20,11 @@ or `NULL` for no row names.}
 data.frame with row names = IDs (unless `id_col = NULL`).
 }
 \description{
-Thin wrapper over `read.csv`/`read.delim` for delimited text artifacts
-(`csv`/`csv.gz`/`tsv`/`txt`). `id_col` picks which column becomes the
-row names: `1` (default) = first column, a column name, or `NULL` to
-keep every column as data. Other formats - parquet, h5ad - are read
-with their own packages.
+Reads delimited text artifacts (`csv`/`csv.gz`/`tsv`/`txt`) via
+`read.csv`, and `.parquet` artifacts via `arrow` (listed in Suggests;
+the ID column defaults to `"id"` for parquet). `id_col` picks which
+column becomes the row names: `1` (default) = first column, a column
+name, or `NULL` to keep every column as data.
 }
 \details{
 When `ids` is given the artifact's row names must be exactly that set

@@ -89,11 +89,11 @@ pywork_failure_reason <- function(job, tail = 20L) {
 
 #' Read a tabular artifact produced by a pywork job
 #'
-#' Thin wrapper over `read.csv`/`read.delim` for delimited text artifacts
-#' (`csv`/`csv.gz`/`tsv`/`txt`). `id_col` picks which column becomes the
-#' row names: `1` (default) = first column, a column name, or `NULL` to
-#' keep every column as data. Other formats - parquet, h5ad - are read
-#' with their own packages.
+#' Reads delimited text artifacts (`csv`/`csv.gz`/`tsv`/`txt`) via
+#' `read.csv`, and `.parquet` artifacts via `arrow` (listed in Suggests;
+#' the ID column defaults to `"id"` for parquet). `id_col` picks which
+#' column becomes the row names: `1` (default) = first column, a column
+#' name, or `NULL` to keep every column as data.
 #'
 #' When `ids` is given the artifact's row names must be exactly that set
 #' (no missing, no extra rows) and rows are re-indexed to `ids` order - the
@@ -112,8 +112,29 @@ pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
         stop("cannot re-index by ids with id_col = NULL; ",
              "set id_col to the ID column", call. = FALSE)
     }
-    rn <- if (is.null(id_col)) NULL else id_col
-    df <- utils::read.csv(path, row.names = rn, check.names = FALSE, sep = sep)
+    if (grepl("\\.parquet$", path, ignore.case = TRUE)) {
+        if (!requireNamespace("arrow", quietly = TRUE)) {
+            stop("reading parquet artifacts requires the 'arrow' package",
+                 call. = FALSE)
+        }
+        df <- as.data.frame(arrow::read_parquet(path))
+        rn <- if (is.null(id_col)) NULL else if (is.numeric(id_col)) {
+            i <- as.integer(id_col)
+            if (i == 1L && "id" %in% names(df)) "id" else names(df)[i]
+        } else id_col
+        if (!is.null(rn)) {
+            if (!(rn %in% names(df))) {
+                stop("parquet artifact '", basename(path),
+                     "' has no ID column '", rn, "'", call. = FALSE)
+            }
+            ids_col <- as.character(df[[rn]])
+            df <- df[, setdiff(names(df), rn), drop = FALSE]
+            rownames(df) <- ids_col
+        }
+    } else {
+        rn <- if (is.null(id_col)) NULL else id_col
+        df <- utils::read.csv(path, row.names = rn, check.names = FALSE, sep = sep)
+    }
     if (!is.null(ids)) {
         missing <- setdiff(ids, rownames(df))
         if (length(missing)) {

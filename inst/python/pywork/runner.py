@@ -121,6 +121,23 @@ def _col_names(value, ncols):
 def _write_table(value, ids, out_path, spec):
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if spec.get("format") == "parquet":
+        try:
+            import pandas as pd
+        except ImportError as e:
+            raise RuntimeError("format='parquet' requires pandas and pyarrow") from e
+        rows = _as_rows(value)
+        ncols = len(rows[0]) if rows else 0
+        df = pd.DataFrame(rows, columns=_col_names(value, ncols))
+        has_ids = ids is not None and len(ids) > 0
+        if has_ids and len(ids) != len(df):
+            raise ValueError(
+                f"output '{spec.get('name')}': {len(ids)} IDs for {len(df)} rows")
+        if has_ids:
+            id_name = spec.get("id_col") if isinstance(spec.get("id_col"), str) else "id"
+            df.insert(0, id_name, [str(x) for x in ids])
+        df.to_parquet(out_path, index=False)
+        return
     sep = "\t" if spec.get("format") == "tsv" else ","
     rows = _as_rows(value)
     ncols = len(rows[0]) if rows else 0
@@ -146,6 +163,16 @@ def _promote(src, dst):
 
 def _read_ids(path, spec):
     """Read row IDs from a produced table (no sidecar needed in v2)."""
+    if spec.get("format") == "parquet":
+        import pyarrow.parquet as pq
+        schema = pq.ParquetFile(path).schema_arrow
+        id_col = spec.get("id_col")
+        name = id_col if isinstance(id_col, str) else (
+            schema.field(0).name if isinstance(id_col, int) else
+            ("id" if "id" in schema.names else schema.field(0).name))
+        if name not in schema.names:
+            raise ValueError(f"output '{spec.get('name')}': id_col '{name}' not in parquet")
+        return [str(x.as_py()) for x in pq.read_table(path, columns=[name])[name]]
     id_col = spec.get("id_col")
     with _open_text(path, "rt") as f:
         r = csv.reader(f, delimiter="\t" if spec.get("format") == "tsv" else ",")
@@ -174,6 +201,14 @@ def _read_ids(path, spec):
 
 def _dims(path, spec):
     """(n_rows, n_cols) from a table artifact; n_cols excludes the ID column."""
+    if spec.get("format") == "parquet":
+        import pyarrow.parquet as pq
+        md = pq.ParquetFile(path).metadata
+        schema = pq.ParquetFile(path).schema_arrow
+        id_col = spec.get("id_col")
+        has_id = (spec.get("ids") is not None or id_col is not None or
+                  schema.field(0).name == "id")
+        return md.num_rows, max(md.num_columns - (1 if has_id else 0), 0)
     id_col = spec.get("id_col")
     with _open_text(path, "rt") as f:
         r = csv.reader(f, delimiter="\t" if spec.get("format") == "tsv" else ",")

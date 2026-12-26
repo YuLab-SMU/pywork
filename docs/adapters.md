@@ -72,7 +72,10 @@ id_col = NULL, min_rows = NULL, n_cols = NULL)`:
 `ids = "self"` requires non-empty, unique row IDs (named via `id_col`,
 e.g. CellPhoneDB's `id_cp_interaction`), no input ID comparison;
 `ids = NULL` for ID-less outputs. `format` is inferred from extension
-(`.tsv`/`.tab` → tsv, else csv; `.gz` suffix ignored). No `.ids` sidecars.
+(`.parquet` → parquet, `.tsv`/`.tab` → tsv, else csv; `.gz` suffix ignored).
+Parquet outputs use an explicit `"id"` column (overridable via `id_col`)
+so R `arrow` and Python `pyarrow` agree on row IDs; `pywork_read_matrix()`
+auto-detects `.parquet`. No `.ids` sidecars.
 
 `pywork_input(path, sha256 = TRUE, dims = NULL)` describes an input; the
 runner verifies every declared input's SHA-256 before calling `run(job)`.

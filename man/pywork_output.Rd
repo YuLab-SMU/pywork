@@ -18,7 +18,8 @@ pywork_output(
 `"artifacts/latent.csv.gz"`).}
 
 \item{format}{`"csv"` or `"tsv"`. Inferred from extension when NULL
-(`.tsv` / `.tab` -> tsv, otherwise csv; `.gz` suffix ignored).}
+(`.parquet` -> parquet, `.tsv` / `.tab` -> tsv, otherwise csv;
+`.gz` suffix ignored).}
 
 \item{ids}{ID contract: `"input"` (row IDs must equal the job's input
 IDs exactly), `"self"` (output carries its own row IDs), or NULL

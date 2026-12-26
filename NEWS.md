@@ -1,3 +1,12 @@
+# pywork 0.1.0.017
+
+* v2 contracts support `format = "parquet"` outputs: the runner writes
+  parquet via pandas/pyarrow with an explicit `"id"` column (no `.ids`
+  sidecars), and `pywork_read_table()` / `pywork_read_matrix()` /
+  `pywork_validate_manifest()` read parquet via `arrow` (Suggests) with
+  the same exact ID / dims checks. Measured ~10x faster cross-language
+  IO than csv.gz at comparable size.
+
 # pywork 0.1.0.016
 
 * v2 contracts support directory inputs (e.g. 10x / CellPhoneDB mtx
