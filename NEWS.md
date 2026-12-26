@@ -1,3 +1,17 @@
+# pywork 0.1.0.006
+
+* New high-level pipeline API for downstream adapters:
+  `pywork_run()` (submit -> wait -> contract-validated collect in one
+  call), `pywork_failure_reason()` (status + exit code + stderr tail),
+  `pywork_read_table()`/`pywork_read_matrix()` (artifact readers with
+  optional ID re-indexing). `pywork_collect()` errors now embed the
+  stderr tail instead of pointing at log files.
+* `docs/adapters.md` bumped to protocol v2: `pywork_run()` as the
+  recommended entry point, formalized ID-file naming
+  (`cell_ids.txt`/`var_names.txt`/`<input>_ids.txt`), standard CLI
+  flags, `spatial` semantics (coordinates consumed, not assay type),
+  and manifest `params` requested-vs-resolved convention.
+
 # pywork 0.1.0.005
 
 * docs/adapters.md: sclet's cell2location adapter added as the second

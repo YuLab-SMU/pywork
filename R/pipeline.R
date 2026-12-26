@@ -1,0 +1,122 @@
+# High-level pipeline helpers: the "easy path" for downstream adapters.
+#
+# Adapter authors should reach for pywork_run() — one call covering
+# submit -> wait -> contract validation -> collect — instead of wiring
+# pywork_submit/pywork_wait/pywork_collect by hand. The lower-level
+# functions remain for jobs that need the live handle (progress polling,
+# cancel mid-flight, wait = FALSE fire-and-forget).
+
+#' Run a Python adapter script end-to-end
+#'
+#' Submits `script` under `env`, waits up to `timeout` seconds, then runs
+#' [pywork_collect()] contract validation. This is the recommended entry
+#' point for downstream adapter functions; use [pywork_submit()] directly
+#' only when the caller needs the live job handle.
+#'
+#' @param script Path to the Python entry script (e.g.
+#'   `system.file("adapters", "<method>.py", package = "yourpkg")`).
+#' @inheritParams pywork_submit
+#' @param schema Optional `pywork_schema()` object enforced by
+#'   [pywork_collect()]. Pass `NULL` for the passthrough mode: manifest
+#'   presence + declared artifact files are still verified, but no
+#'   ID/unit/dimension rules are applied — suitable for methods whose
+#'   outputs carry no cell/spot IDs.
+#' @param input_ids Optional character vector of expected row IDs;
+#'   default reads `<jobdir>/inputs/cell_ids.txt` inside collect.
+#' @param timeout Seconds to wait; `Inf` (default) waits indefinitely.
+#'   On timeout the job keeps running — the error message carries the
+#'   jobdir and id so [pywork_attach()] can reconnect.
+#' @param wait If FALSE, returns the `pywork_job` handle immediately
+#'   (fire-and-forget); the caller drives status/wait/cancel itself.
+#' @param ... Extra args passed to [pywork_submit()] (e.g. `detach`).
+#' @return The [pywork_collect()] result: list with `manifest`, `jobdir`,
+#'   `artifacts` (named list of resolved paths), `job` (job.json).
+#' @export
+pywork_run <- function(script, args = character(), env = NULL,
+                       params = list(), jobdir = NULL,
+                       schema = NULL, input_ids = NULL,
+                       timeout = Inf, wait = TRUE, ...) {
+    job <- pywork_submit(script, args = args, env = env, params = params,
+                         jobdir = jobdir, ...)
+    if (!wait) return(job)
+    st <- pywork_wait(job, timeout = timeout)
+    if (identical(st, "running")) {
+        stop("pywork job '", job$id, "' still running after ",
+             format(timeout, digits = 3), "s; it keeps running detached — ",
+             "reconnect with pywork_attach('", job$id, "') or dir '",
+             job$dir, "'", call. = FALSE)
+    }
+    if (!identical(st, "succeeded")) {
+        stop("pywork job '", job$id, "' ended '", st, "':\n",
+             pywork_failure_reason(job), call. = FALSE)
+    }
+    pywork_collect(job, schema = schema, input_ids = input_ids)
+}
+
+#' Human-readable failure summary for a pywork job
+#'
+#' Returns status, exit code and the tail of `logs/stderr.log` — everything
+#' an adapter author needs to see why a job failed without opening files.
+#' Accepts a job handle, job dir, or job id.
+#'
+#' @param job A `pywork_job` handle, job directory, or job id.
+#' @param tail Number of trailing stderr lines (default 20).
+#' @return character(1).
+#' @export
+pywork_failure_reason <- function(job, tail = 20L) {
+    dir <- if (is.character(job)) {
+        if (dir.exists(job)) job else file.path(pywork_job_root(), job)
+    } else job$dir
+    js <- .pywork_read_json(file.path(dir, "job.json"))
+    st <- js$status %||% "unknown"
+    head <- paste0("status: ", st,
+                   if (!is.null(js$exit_code))
+                       paste0(" (exit ", js$exit_code, ")") else "",
+                   if (!is.null(js$job_id)) paste0(" [", js$job_id, "]") else "")
+    err <- file.path(dir, "logs", "stderr.log")
+    lines <- if (file.exists(err)) {
+        l <- readLines(err, warn = FALSE)
+        if (length(l) > tail) l <- utils::tail(l, tail)
+        l
+    } else character()
+    if (length(lines)) {
+        paste0(head, "\n--- stderr (tail ", length(lines), " lines) ---\n",
+               paste(lines, collapse = "\n"))
+    } else {
+        paste0(head, "\n(no stderr output)")
+    }
+}
+
+#' Read a tabular artifact produced by a pywork job
+#'
+#' Thin wrapper over `read.csv` for `csv`/`csv.gz` artifacts: first column
+#' becomes row names, column names are preserved verbatim. When `ids` is
+#' given the table is re-indexed to that ID order — the job contract has
+#' already validated the ID set, so a mismatch here means adapter bug.
+#'
+#' @param path Artifact path (e.g. `res$artifacts$latent`).
+#' @param ids Optional character vector to re-index rows to.
+#' @return data.frame with row names = IDs.
+#' @export
+pywork_read_table <- function(path, ids = NULL) {
+    df <- utils::read.csv(path, row.names = 1, check.names = FALSE)
+    if (!is.null(ids)) {
+        missing <- setdiff(ids, rownames(df))
+        if (length(missing)) {
+            stop("artifact '", basename(path), "' is missing ",
+                 length(missing), " requested IDs (e.g. '",
+                 missing[1], "')", call. = FALSE)
+        }
+        df <- df[ids, , drop = FALSE]
+    }
+    df
+}
+
+#' Read a tabular artifact as a matrix
+#'
+#' @inheritParams pywork_read_table
+#' @return matrix with row names = IDs, column names preserved.
+#' @export
+pywork_read_matrix <- function(path, ids = NULL) {
+    as.matrix(pywork_read_table(path, ids = ids))
+}

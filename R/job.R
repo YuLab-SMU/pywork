@@ -255,7 +255,7 @@ pywork_collect <- function(job, schema = NULL, input_ids = NULL) {
     st <- js$status %||% "unknown"
     if (!identical(st, "succeeded")) {
         stop("pywork: job '", js$job_id %||% dir, "' is '", st,
-             "', not 'succeeded'; call pywork_logs() for details",
+             "', not 'succeeded':\n", pywork_failure_reason(dir),
              call. = FALSE)
     }
     manifest <- .pywork_read_json(file.path(dir, "manifest.json"))
