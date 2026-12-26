@@ -17,13 +17,19 @@
 #'   [pywork_job_root()].
 #' @param stdout_file,stderr_file Where to redirect streams. Default: files
 #'   inside the jobdir (`logs/stdout.log`, `logs/stderr.log`).
+#' @param detach If TRUE (default), the Python process is launched with
+#'   `cleanup = FALSE` so it **survives the R session** — closing R,
+#'   RStudio or even `kill -9` on R leaves the job running; reconnect later
+#'   with [pywork_attach()]. If FALSE, processx cleans up the child when
+#'   the job object is garbage-collected or R exits normally.
 #'
 #' @return An object of class `"pywork_job"` (list with `id`, `dir`,
 #'   `script`, `env`, `params`, and the live processx handle `proc`).
 #' @export
 pywork_submit <- function(script, args = character(), env = NULL,
                           params = list(), jobdir = NULL,
-                          stdout_file = NULL, stderr_file = NULL) {
+                          stdout_file = NULL, stderr_file = NULL,
+                          detach = TRUE) {
     if (!file.exists(script)) stop("script not found: ", script, call. = FALSE)
     python <- pywork_python(env)
     envdir <- .pywork_envdir(env)
@@ -40,6 +46,7 @@ pywork_submit <- function(script, args = character(), env = NULL,
         python   = python,
         env      = if (is.null(env)) "<PATH>" else as.character(env),
         params   = params,
+        detach   = isTRUE(detach),
         status   = "submitted",
         submitted_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
         pid      = NA_integer_
@@ -54,7 +61,8 @@ pywork_submit <- function(script, args = character(), env = NULL,
         c(normalizePath(script), args),
         stdout = out_f, stderr = err_f,
         env    = .pywork_clean_env(envdir),
-        wd     = jobdir
+        wd     = jobdir,
+        cleanup = !isTRUE(detach)
     )
 
     job <- list(id = id, dir = normalizePath(jobdir), script = script,
@@ -75,6 +83,11 @@ pywork_submit <- function(script, args = character(), env = NULL,
 #'   "failed", "cancelled", or "cleanup_incomplete".
 #' @export
 pywork_status <- function(job) {
+    if (inherits(job, "pywork_job_ref")) {
+        # reconcile returns an updated copy (R lists are pass-by-value);
+        # use its status, don't read the stale field on `job`.
+        return(.pywork_reconcile_ref(job)$status)
+    }
     if (is.character(job)) {
         # job dir or id -> read job.json
         dir <- if (dir.exists(job)) job else file.path(pywork_job_root(), job)
@@ -170,6 +183,31 @@ pywork_logs <- function(job, tail = 50L, stream = c("stdout", "stderr", "both"))
 #' @param grace Grace period for SIGINT before SIGKILL (default 10s).
 #' @export
 pywork_cancel <- function(job, grace = 10) {
+    if (inherits(job, "pywork_job_ref")) {
+        # No processx handle: signal the pid directly.
+        if (!.pywork_pid_alive(job$pid)) {
+            return(invisible(pywork_status(job)))
+        }
+        .pywork_signal(job$pid, "INT")
+        t0 <- Sys.time()
+        while (.pywork_pid_alive(job$pid) &&
+               as.numeric(difftime(Sys.time(), t0, units = "secs")) < grace) {
+            Sys.sleep(0.2)
+        }
+        if (.pywork_pid_alive(job$pid)) {
+            .pywork_signal(job$pid, "KILL")
+            Sys.sleep(0.5)
+        }
+        js <- .pywork_read_json(file.path(job$dir, "job.json"))
+        if (!.pywork_pid_alive(job$pid)) {
+            js$status <- "cancelled"
+            js$finished_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+        } else {
+            js$status <- "cleanup_incomplete"
+        }
+        .pywork_write_json(file.path(job$dir, "job.json"), js)
+        return(invisible(js$status))
+    }
     proc <- job$proc
     if (!proc$is_alive()) {
         pywork_status(job)

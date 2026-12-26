@@ -1,3 +1,13 @@
+# pywork 0.1.0.002
+
+* P1: `detach = TRUE` default — jobs survive R session exit/R kill;
+  `pywork_attach()` reconnects by job id/dir with pid-liveness reconcile
+  (manifest => succeeded, no manifest => failed, `reconciled` flag).
+* `pywork_env_create()`/`pywork_env_list()`/`pywork_env_root()`: uv-based
+  env management under `~/pywork/envs`; named envs resolve in
+  `pywork_python()` alongside sclet envs.
+* `pywork_cancel()` works on attached refs via direct pid signals.
+
 # pywork 0.1.0.001
 
 * Initial development version (formal baseline 0.1.0).

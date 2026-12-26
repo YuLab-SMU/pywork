@@ -83,6 +83,9 @@ pywork_python <- function(env) {
             return(sclet:::sclet_env_python_path(env, create = FALSE))
         }, error = function(e) NULL)
     }
+    # pywork-managed env (created by pywork_env_create)
+    pyw <- file.path(pywork_env_root(), env, "bin", "python3")
+    if (file.exists(pyw)) return(normalizePath(pyw))
     # Maybe env itself is a python path
     if (file.exists(env)) return(normalizePath(env))
     stop("Cannot resolve python for env '", env, "'", call. = FALSE)
