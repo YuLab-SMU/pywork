@@ -65,6 +65,28 @@ test_that("pywork_read_table handles sep and named id_col", {
     expect_true("id_cp_interaction" %in% colnames(df2))
 })
 
+test_that("pywork python helpers are importable inside jobs", {
+    skip_on_cran()
+    jd <- tempfile("pywork-helpers-")
+    dir.create(file.path(jd, "artifacts"), recursive = TRUE,
+               showWarnings = FALSE)
+    script <- tempfile(fileext = ".py")
+    writeLines(c(
+        "from pywork.cli import base_parser",
+        "from pywork.manifest import write_manifest",
+        "ap = base_parser('helper test')",
+        "a = ap.parse_args()",
+        "write_manifest(a.manifest, adapter='helper-test',",
+        "               outputs=[{'name': 'o', 'path': 'artifacts/o.txt',",
+        "                         'kind': 'table'}])",
+        "open('artifacts/o.txt', 'w').write('x')"), script)
+    res <- pywork_run(script, env = Sys.which("python3"), jobdir = jd,
+                      timeout = 60)
+    m <- jsonlite::read_json(file.path(jd, "manifest.json"),
+                             simplifyVector = TRUE)
+    expect_equal(m$adapter, "helper-test")
+})
+
 test_that("pywork_failure_reason works on job dir", {
     skip_on_cran()
     jd <- tempfile("pywork-reason-")

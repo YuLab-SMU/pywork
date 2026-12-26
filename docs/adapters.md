@@ -89,6 +89,27 @@ yourpkg/
    duplicates, unknown IDs, and (unless `subset_ok`) missing IDs.
 5. Write `manifest.json` **last** — its presence is the success marker.
 
+**Use the injected helpers** — `pywork.cli` / `pywork.manifest` are on
+every job's PYTHONPATH automatically (`pywork_submit` sets it), so
+adapter scripts start with:
+
+```python
+from pywork.cli import base_parser          # --manifest/--device/--seed/
+                                            # --adapter-version built in
+from pywork.manifest import write_manifest, sha256_file, rel_path
+
+ap = base_parser("my-method adapter")
+ap.add_argument("--data", required=True)   # domain flags only
+a = ap.parse_args()
+# ... run method, write artifacts ...
+write_manifest(a.manifest, adapter="my-method",
+               adapter_version=a.adapter_version, device=a.device,
+               params={...}, inputs={...}, outputs=[...], timings={...})
+```
+
+This replaces ~50 lines of argparse/sha256/JSON boilerplate per
+adapter and keeps the manifest contract single-sourced.
+
 ### Standard CLI flags (convention, not enforced)
 
 Every adapter script SHOULD accept:

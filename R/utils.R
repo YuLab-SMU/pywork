@@ -37,9 +37,18 @@ pywork_job_root <- function() {
              error = function(e) NULL)
 }
 
+# pywork's own python helpers (inst/python) — injected into every job's
+# PYTHONPATH so adapter scripts can `import pywork.manifest` /
+# `import pywork.cli` with zero setup.
+.pywork_pythonpath <- function() {
+    d <- system.file("python", package = "pywork")
+    if (nzchar(d) && dir.exists(d)) d else NULL
+}
+
 # Named env vector for processx: clears interpreter-confusing vars and pins
 # torch/triton caches inside the environment (mirrors sclet_env_clean_vars
-# but returns the named form processx requires).
+# but returns the named form processx requires). PYTHONPATH is cleared of
+# user values but repopulated with pywork's helper dir.
 .pywork_clean_env <- function(envdir = NULL) {
     cache <- if (is.null(envdir) || !nzchar(envdir)) {
         NULL
@@ -48,6 +57,7 @@ pywork_job_root <- function() {
     }
     vars <- c("LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH")
     out <- setNames(rep("", length(vars)), vars)
+    out["PYTHONPATH"] <- .pywork_pythonpath() %||% ""
     if (!is.null(cache)) {
         for (v in c("TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR",
                     "TORCH_HOME", "XDG_CACHE_HOME")) {

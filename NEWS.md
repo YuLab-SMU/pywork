@@ -1,3 +1,13 @@
+# pywork 0.1.0.010
+
+* Python-side adapter helpers, auto-injected: `inst/python/pywork/`
+  ships `pywork.cli.base_parser()` (standard --manifest/--device/
+  --seed/--adapter-version flags) and `pywork.manifest.write_manifest()
+  (+ sha256_file/rel_path)`. `pywork_submit()` puts the dir on the
+  job's PYTHONPATH, so adapter scripts `import pywork.cli` /
+  `import pywork.manifest` with zero setup — manifest JSON assembly
+  (~50 lines per adapter) collapses to one call.
+
 # pywork 0.1.0.009
 
 * `pywork_read_table()`/`pywork_read_matrix()` generalized after the
