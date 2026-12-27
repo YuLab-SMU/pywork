@@ -129,6 +129,13 @@ POSIX, `Scripts/python.exe` on Windows). On Windows cancelling a job is a
 hard terminate - Windows has no SIGINT delivery to another process - so
 the graceful KeyboardInterrupt path is POSIX-only.
 
+## Format-neutral IO helper
+
+`pywork_write_mtx(mat, path, features, barcodes)` writes a standard mtx
+directory (features x barcodes) read natively by scipy, CellPhoneDB, 10x
+tools and similar methods — no h5ad / anndata version coupling between R
+and the job's Python environment.
+
 ## Multi-stage methods
 
 v2 contracts support `ids = "input_cols"` (feature x input-ID matrices),

@@ -1,3 +1,11 @@
+# pywork 0.1.0.022
+
+* `pywork_write_mtx()` writes a format-neutral mtx directory (`matrix.mtx`,
+  `features.tsv`, `barcodes.tsv`) from a dense or sparse R matrix, validating
+  dimensions and names. Extracted from three adapters (CellPhoneDB, pySCENIC,
+  CellOracle) that previously hand-wrote the same four lines; avoids anndata
+  version coupling between R's zellkonverter and target Python environments.
+
 # pywork 0.1.0.021
 
 * Fourth-adapter generality improvements (driven by a multi-stage pySCENIC
