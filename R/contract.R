@@ -266,6 +266,18 @@ pywork_contract_write <- function(contract, jobdir) {
     out$input_ids <- NULL  # the on-disk file is authoritative
     out$job_id <- basename(jobdir)
     out$manifest <- "manifest.json"
+    # Content-addressed dedup: every declared input is committed once to
+    # the shared store and hard-linked into this job dir (copy fallback).
+    for (nm in names(out$inputs)) {
+        d <- out$inputs[[nm]]
+        p <- d$path
+        src <- if (is_abs_path(p)) p else file.path(jobdir, p)
+        dst <- if (is_abs_path(p)) p else file.path(jobdir, p)
+        if (file.exists(src)) {
+            res <- pywork_input_link(src, dst, key = d$sha256 %||% NULL)
+            if (!is.null(res$key)) out$inputs[[nm]]$store <- res$key
+        }
+    }
     # jsonlite::toJSON refuses classed lists (pywork_contract /
     # pywork_*_desc): strip S3 classes recursively before serialising.
     strip <- function(x) {

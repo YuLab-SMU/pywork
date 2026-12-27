@@ -129,6 +129,18 @@ POSIX, `Scripts/python.exe` on Windows). On Windows cancelling a job is a
 hard terminate - Windows has no SIGINT delivery to another process - so
 the graceful KeyboardInterrupt path is POSIX-only.
 
+## Input deduplication (v2)
+
+`pywork_contract_write()` commits each declared input once to a
+content-addressed store (`pywork_input_store()`, default `~/pywork/inputs`)
+and hard-links it into job directories (copy fallback on cross-device or
+restricted Windows filesystems). Repeated jobs on the same input take one
+physical copy; `pywork_job_delete()` never removes shared inputs. Adapters
+can skip writing unchanged inputs entirely via `pywork_content_key()` +
+`pywork_input_path()` + `pywork_input_commit()`; `pywork_input_store_gc()`
+reclaims unreferenced entries. Set `options(pywork.input_store = FALSE)` to
+disable.
+
 ## Environments and reproducible recipes
 
 `pywork_env_create()` builds a uv venv; `pywork_env_lock()` exports exact

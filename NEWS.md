@@ -1,3 +1,15 @@
+# pywork 0.1.0.019
+
+* Content-addressed input store: `pywork_input_store()`,
+  `pywork_input_commit()`, `pywork_input_path()`, `pywork_input_link()`,
+  `pywork_content_key()`, `pywork_input_store_list()`,
+  `pywork_input_store_gc()`. v2 contracts automatically commit each declared
+  input once (file or directory) and hard-link it into job dirs (copy
+  fallback across filesystems / Windows), so repeated jobs share one
+  physical copy; store entries are read-only and carry a `.meta.json`
+  recording the true file SHA-256 so alias keys (e.g. from an R object
+  content key) cannot silently collide.
+
 # pywork 0.1.0.018
 
 * Windows CI fix: env helper subprocesses now go through `processx::run()`

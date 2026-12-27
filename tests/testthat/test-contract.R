@@ -69,10 +69,16 @@ test_that("v2 rejects tampered inputs (sha256) and bad contract versions", {
         outputs = list(latent = pywork_output("artifacts/latent.csv.gz", ids = "input")),
         input_ids = x$ids, root = x$root)
     pywork_contract_write(ct, x$root)
-    # Tamper with the input after the contract captured its sha256
+    # Submit, then tamper with the jobdir input before the runner reads it
+    # (replace the file, so the read-only hard link to the store is untouched)
+    h <- pywork_submit_contract(ct, jobdir = x$root)
+    inp <- file.path(x$root, "inputs", "data.csv")
+    unlink(inp, force = TRUE)
     writeLines(c("cell1,99,99", "cell2,99,99", "cell3,99,99", "cell4,99,99"),
-               file.path(x$root, "inputs", "data.csv"))
-    expect_error(pywork_run_contract(ct, jobdir = x$root), "sha256 mismatch")
+               inp)
+    expect_identical(pywork_wait(h), "failed")
+    expect_match(paste(readLines(file.path(x$root, "logs", "stderr.log")),
+                       collapse = "\n"), "sha256 mismatch")
     # Unsupported contract version is refused by the runner directly
     cf <- file.path(x$root, "contract.json")
     js <- pywork:::.pywork_read_json(cf); js$contract_version <- 99L
@@ -179,8 +185,13 @@ test_that("v2 directory inputs use composite SHA-256 and detect tampering", {
         inputs = list(counts = "inputs/mtx"),
         outputs = list(out = pywork_output("artifacts/out.csv", min_rows = 1)),
         adapter = "dir-input", root = x2$root)
-    writeLines(c(line[1], "G2_TAMPERED"), file.path(d2, "features.tsv"))
-    expect_error(pywork_run_contract(ct2, jobdir = x2$root), "sha256 mismatch")
+    h2 <- pywork_submit_contract(ct2, jobdir = x2$root)
+    f2 <- file.path(d2, "features.tsv")
+    unlink(f2, force = TRUE)
+    writeLines(c(line[1], "G2_TAMPERED"), f2)
+    expect_identical(pywork_wait(h2), "failed")
+    expect_match(paste(readLines(file.path(x2$root, "logs", "stderr.log")),
+                       collapse = "\n"), "sha256 mismatch")
 })
 
 test_that("v2 parquet output roundtrips between Python and R with ID checks", {

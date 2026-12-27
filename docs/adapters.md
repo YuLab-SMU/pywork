@@ -106,6 +106,30 @@ gate `run(job)` on those imports and record `manifest$env` (python version,
 platform, executable, module versions). `pywork_validate_manifest()`
 verifies the manifest carries every declared module.
 
+### Input deduplication
+
+When `pywork_contract_write()` writes `contract.json`, every declared input
+(file or directory) is committed once under a SHA-256 key in
+`pywork_input_store()` and hard-linked into the job dir (copy fallback).
+To skip writing an unchanged input altogether:
+
+```r
+key <- pywork_content_key(sce_subset)   # or a digest including obs labels
+if (is.null(pywork_input_path(key))) {
+    zellkonverter::writeH5AD(sce_subset, file.path(jobdir, "inputs", "data.h5ad"))
+    pywork_input_commit(file.path(jobdir, "inputs", "data.h5ad"), key = key)
+} else {
+    pywork_input_link(pywork_input_path(key),
+                      file.path(jobdir, "inputs", "data.h5ad"), key = key)
+}
+```
+
+`contract$inputs[[nm]]$sha256` still records the real file SHA-256 for
+runner integrity checks; `.meta.json` beside each store entry binds an
+alias key to that SHA-256. `pywork_input_store_list()` shows references
+from live job contracts, and `pywork_input_store_gc()` removes unreferenced
+entries (dry run by default).
+
 Compatibility: all v1 APIs (`pywork_schema()`, `pywork_run()`,
 `pywork.cli`/`pywork.manifest`, `.ids` sidecars) remain intact and tested;
 v2 is auto-detected by the presence of `contract.json` with
