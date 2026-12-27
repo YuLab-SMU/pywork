@@ -105,9 +105,14 @@ pywork_failure_reason <- function(job, tail = 20L) {
 #' @param sep Field separator (default `","`; use `"\\t"` for TSV).
 #' @param id_col Column used as row names: `1` (default), a column name,
 #'   or `NULL` for no row names.
+#' @param orient For `ids = "input_cols"` artifacts (feature x ID columns),
+#'   `"columns"` transposes the table so rows become `ids` and columns become
+#'   features; `"rows"` (default) keeps the on-disk orientation.
 #' @return data.frame with row names = IDs (unless `id_col = NULL`).
 #' @export
-pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
+pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1,
+                              orient = c("rows", "columns")) {
+    orient <- match.arg(orient)
     if (!is.null(ids) && is.null(id_col)) {
         stop("cannot re-index by ids with id_col = NULL; ",
              "set id_col to the ID column", call. = FALSE)
@@ -118,7 +123,8 @@ pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
                  call. = FALSE)
         }
         df <- as.data.frame(arrow::read_parquet(path))
-        rn <- if (is.null(id_col)) NULL else if (is.numeric(id_col)) {
+        rn <- if (identical(orient, "columns")) NULL else if (is.null(id_col))
+            NULL else if (is.numeric(id_col)) {
             i <- as.integer(id_col)
             if (i == 1L && "id" %in% names(df)) "id" else names(df)[i]
         } else id_col
@@ -132,10 +138,11 @@ pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
             rownames(df) <- ids_col
         }
     } else {
-        rn <- if (is.null(id_col)) NULL else id_col
+        rn <- if (identical(orient, "columns")) NULL else
+            if (is.null(id_col)) NULL else id_col
         df <- utils::read.csv(path, row.names = rn, check.names = FALSE, sep = sep)
     }
-    if (!is.null(ids)) {
+    if (!is.null(ids) && !identical(orient, "columns")) {
         missing <- setdiff(ids, rownames(df))
         if (length(missing)) {
             stop("artifact '", basename(path), "' is missing ",
@@ -150,6 +157,20 @@ pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
         }
         df <- df[ids, , drop = FALSE]
     }
+    if (identical(orient, "columns")) {
+        # First column holds feature names; remaining columns are the IDs.
+        feat <- as.character(df[[1]])
+        df <- as.data.frame(t(df[, -1, drop = FALSE]))
+        colnames(df) <- feat
+        if (!is.null(ids)) {
+            if (!setequal(rownames(df), ids)) {
+                stop("artifact '", basename(path),
+                     "' column IDs do not match requested IDs", call. = FALSE)
+            }
+            df <- df[ids, , drop = FALSE]
+        }
+        return(df)
+    }
     df
 }
 
@@ -158,6 +179,8 @@ pywork_read_table <- function(path, ids = NULL, sep = ",", id_col = 1) {
 #' @inheritParams pywork_read_table
 #' @return matrix with row names = IDs, column names preserved.
 #' @export
-pywork_read_matrix <- function(path, ids = NULL, sep = ",", id_col = 1) {
-    as.matrix(pywork_read_table(path, ids = ids, sep = sep, id_col = id_col))
+pywork_read_matrix <- function(path, ids = NULL, sep = ",", id_col = 1,
+                               orient = c("rows", "columns")) {
+    as.matrix(pywork_read_table(path, ids = ids, sep = sep, id_col = id_col,
+                                orient = orient))
 }

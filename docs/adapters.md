@@ -130,6 +130,21 @@ alias key to that SHA-256. `pywork_input_store_list()` shows references
 from live job contracts, and `pywork_input_store_gc()` removes unreferenced
 entries (dry run by default).
 
+### Multi-stage methods: checkpoints, column IDs and reference files
+
+- `ids = "input_cols"` binds the artifact's **column** IDs to `input_ids`
+  (feature x cell matrices). The runner re-indexes columns to `input_ids`
+  order and checks exact set equality; R reads them back with
+  `pywork_read_matrix(..., orient = "columns")` (cells x features).
+- `resume_from = <prior jobdir or checkpoint dir>` copies that directory's
+  `checkpoints/` into the new job's `checkpoints/` (copies, never hard
+  links: the new job may update checkpoints in place). `run(job)` sees
+  `job.checkpoints` and `job.resume_from`; pywork imposes no checkpoint
+  format. `manifest$resume_from` records provenance.
+- Multi-path inputs: `pywork_input(c("inputs/db1.feather", ...))` declares
+  a list of files with per-file SHA-256; `job.inputs[nm]` is a list of
+  paths (or a single string when only one path is declared).
+
 Compatibility: all v1 APIs (`pywork_schema()`, `pywork_run()`,
 `pywork.cli`/`pywork.manifest`, `.ids` sidecars) remain intact and tested;
 v2 is auto-detected by the presence of `contract.json` with

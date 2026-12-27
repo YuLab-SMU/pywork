@@ -129,6 +129,15 @@ POSIX, `Scripts/python.exe` on Windows). On Windows cancelling a job is a
 hard terminate - Windows has no SIGINT delivery to another process - so
 the graceful KeyboardInterrupt path is POSIX-only.
 
+## Multi-stage methods
+
+v2 contracts support `ids = "input_cols"` (feature x input-ID matrices),
+multi-path inputs (`pywork_input(c(...))`), and `resume_from` for
+checkpoint/resume: R copies a prior job's `checkpoints/` into the new
+job's `job.checkpoints` (opaque to pywork), and `manifest$resume_from`
+records the provenance. A failed multi-hour job never needs to restart
+completed stages.
+
 ## Job retention / cleanup
 
 `pywork_jobs()` lists jobs and `pywork_job_delete()` removes one;

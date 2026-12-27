@@ -17,12 +17,12 @@
 #' @return List describing one input.
 #' @export
 pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
-    if (!is.character(path) || length(path) != 1L || !nzchar(path)) {
-        stop("pywork_input: 'path' must be a non-empty character(1)",
+    if (!is.character(path) || !length(path) || any(!nzchar(path))) {
+        stop("pywork_input: 'path' must be a non-empty character vector",
              call. = FALSE)
     }
     desc <- list(path = .pywork_fwd(path))
-    if (isTRUE(sha256)) desc$sha256 <- NA_character_  # filled by contract()
+    if (isTRUE(sha256)) desc$sha256 <- rep(NA_character_, length(path))
     if (!is.null(dims)) desc$dims <- as.list(as.integer(dims))
     class(desc) <- "pywork_input_desc"
     desc
@@ -36,8 +36,10 @@ pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
 #'   (`.parquet` -> parquet, `.tsv` / `.tab` -> tsv, otherwise csv;
 #'   `.gz` suffix ignored).
 #' @param ids ID contract: `"input"` (row IDs must equal the job's input
-#'   IDs exactly), `"self"` (output carries its own row IDs), or NULL
-#'   (no row ID contract, e.g. ligand-receptor tables).
+#'   IDs exactly), `"input_cols"` (column IDs must equal the job's input
+#'   IDs exactly — for feature x cell matrices), `"self"` (output carries
+#'   its own row IDs), or NULL (no row ID contract, e.g. ligand-receptor
+#'   tables).
 #' @param id_col Column name holding row IDs, or NULL for the first column.
 #'   Integer indices are 1-based on the R side and converted for Python.
 #' @param min_rows Minimum number of data rows required.
@@ -56,7 +58,7 @@ pywork_output <- function(path, format = NULL, ids = NULL,
             grepl("\\.(tsv|tab)(\\.|$)", base)) "tsv" else "csv"
     }
     format <- match.arg(format, c("csv", "tsv", "parquet"))
-    if (!is.null(ids)) ids <- match.arg(ids, c("input", "self"))
+    if (!is.null(ids)) ids <- match.arg(ids, c("input", "input_cols", "self"))
     desc <- list(path = .pywork_fwd(path), format = format, ids = ids)
     if (!is.null(id_col)) {
         desc$id_col <- if (is.numeric(id_col)) as.integer(id_col) - 1L else id_col
@@ -110,6 +112,10 @@ pywork_output <- function(path, format = NULL, ids = NULL,
 #' @param adapter_version Adapter package version recorded in the manifest.
 #' @param device Device passed as `job.device` (e.g. `"cpu"`, `"cuda"`).
 #' @param seed Numeric seed passed as `job.seed`.
+#' @param resume_from Optional prior job directory or checkpoint directory
+#'   to resume from. Its `checkpoints/` contents are materialised into the
+#'   new job's `checkpoints/` (hard links, copy fallback) and exposed to
+#'   `run(job)` as `job.checkpoints`; pywork imposes no format on them.
 #' @param packages Character vector of Python package names whose versions
 #'   are recorded in the manifest (discovered by the runner).
 #' @param env_verify Character vector of Python modules that must import in
@@ -126,7 +132,8 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
                             spatial = NULL, adapter = NULL,
                             adapter_version = NULL, device = "cpu",
                             seed = NULL, packages = character(),
-                            env_verify = character(), root = NULL) {
+                            env_verify = character(), resume_from = NULL,
+                            root = NULL) {
     root <- root %||% getwd()
     root <- normalizePath(root, mustWork = FALSE)
     if (!is.character(entry) || length(entry) != 1L || !nzchar(entry)) {
@@ -155,15 +162,20 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
     in_desc <- lapply(names(inputs), function(nm) {
         v <- inputs[[nm]]
         d <- if (inherits(v, "pywork_input_desc")) v else pywork_input(v)
-        p <- if (is_abs_path(d$path)) d$path else file.path(root, d$path)
-        if (!file.exists(p)) {
-            stop("pywork_contract: input '", nm, "' not found: ", p,
+        p <- ifelse(is_abs_path(d$path), d$path, file.path(root, d$path))
+        if (!all(file.exists(p))) {
+            stop("pywork_contract: input '", nm, "' not found: ",
+                 paste(p[!file.exists(p)], collapse = ", "),
                  call. = FALSE)
         }
         if (!is.null(d$sha256)) {
-            d$sha256 <- if (dir.exists(p)) .pywork_dir_sha256(p) else
-                unname(digest::digest(file = p, algo = "sha256"))
+            d$sha256 <- vapply(p, function(pp) {
+                if (dir.exists(pp)) .pywork_dir_sha256(pp) else
+                    unname(digest::digest(file = pp, algo = "sha256"))
+            }, character(1), USE.NAMES = FALSE)
+            if (length(d$sha256) == 1L) d$sha256 <- d$sha256[[1]]
         }
+        if (length(d$path) == 1L) d$path <- d$path[[1]]
         d
     })
     names(in_desc) <- names(inputs)
@@ -223,7 +235,10 @@ pywork_contract <- function(entry, inputs, outputs, params = list(),
         packages = as.list(as.character(packages)),
         # Always JSON arrays, even for length 1 (auto_unbox would turn a
         # single module name into a scalar string, iterated char-by-char).
-        env_verify = as.list(as.character(env_verify))
+        env_verify = as.list(as.character(env_verify)),
+        resume_from = if (!is.null(resume_from))
+            normalizePath(resume_from, mustWork = FALSE) else NULL,
+        checkpoints = "checkpoints"
     )
     class(ct) <- "pywork_contract"
     ct
@@ -266,17 +281,44 @@ pywork_contract_write <- function(contract, jobdir) {
     out$input_ids <- NULL  # the on-disk file is authoritative
     out$job_id <- basename(jobdir)
     out$manifest <- "manifest.json"
+    # Materialise prior checkpoints (if any) into this job's checkpoints/.
+    cp_dir <- file.path(jobdir, out$checkpoints %||% "checkpoints")
+    dir.create(cp_dir, recursive = TRUE, showWarnings = FALSE)
+    if (!is.null(out$resume_from)) {
+        src <- out$resume_from
+        prev <- file.path(src, "checkpoints")
+        if (dir.exists(prev)) src <- prev
+        if (!dir.exists(src)) {
+            stop("pywork_contract_write: resume_from not found: ", src,
+                 call. = FALSE)
+        }
+        for (f in list.files(src, all.files = TRUE, no.. = TRUE,
+                             recursive = TRUE, full.names = FALSE)) {
+            dst <- file.path(cp_dir, f)
+            dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
+            # Copy, never hard-link: the new job may update its checkpoints
+            # in place, and hard links would corrupt the previous job's state.
+            file.copy(file.path(src, f), dst, copy.mode = TRUE,
+                      overwrite = TRUE)
+        }
+    }
     # Content-addressed dedup: every declared input is committed once to
     # the shared store and hard-linked into this job dir (copy fallback).
     for (nm in names(out$inputs)) {
         d <- out$inputs[[nm]]
         p <- d$path
-        src <- if (is_abs_path(p)) p else file.path(jobdir, p)
-        dst <- if (is_abs_path(p)) p else file.path(jobdir, p)
-        if (file.exists(src)) {
-            res <- pywork_input_link(src, dst, key = d$sha256 %||% NULL)
-            if (!is.null(res$key)) out$inputs[[nm]]$store <- res$key
+        keys <- if (is.null(d$sha256)) rep(NA_character_, length(p)) else d$sha256
+        stores <- character()
+        for (i in seq_along(p)) {
+            pp <- p[[i]]
+            src <- if (is_abs_path(pp)) pp else file.path(jobdir, pp)
+            dst <- src
+            if (file.exists(src)) {
+                res <- pywork_input_link(src, dst, key = keys[[i]])
+                if (!is.null(res$key)) stores <- c(stores, res$key)
+            }
         }
+        if (length(stores)) out$inputs[[nm]]$store <- stores
     }
     # jsonlite::toJSON refuses classed lists (pywork_contract /
     # pywork_*_desc): strip S3 classes recursively before serialising.
@@ -332,6 +374,25 @@ pywork_contract_write <- function(contract, jobdir) {
         out <- c(out, parts[idx])
     }
     out
+}
+
+# Read column IDs from the header of a column-oriented artifact
+# (first header field is the row/feature-name column).
+.pywork_read_col_ids <- function(path, format) {
+    if (identical(format, "parquet")) {
+        if (!requireNamespace("arrow", quietly = TRUE)) {
+            stop("reading parquet artifacts requires the 'arrow' package",
+                 call. = FALSE)
+        }
+        return(as.character(names(arrow::read_parquet(path)))[-1])
+    }
+    sep <- if (identical(format, "tsv")) "\t" else ","
+    is_gz <- grepl("\\.gz$", path)
+    con <- if (is_gz) gzfile(path, "rt") else file(path, "rt")
+    on.exit(close(con), add = TRUE)
+    header <- readLines(con, n = 1L, warn = FALSE)
+    if (!length(header)) return(character())
+    strsplit(header, sep, fixed = TRUE)[[1]][-1]
 }
 
 .pywork_file_dims <- function(path, format, id_col, ids = NULL) {
@@ -432,6 +493,16 @@ pywork_contract_write <- function(contract, jobdir) {
             if (!identical(got, as.character(expected_ids))) {
                 stop("pywork contract: output '", nm,
                      "' row IDs differ from input IDs", call. = FALSE)
+            }
+        } else if (identical(ids_mode, "input_cols")) {
+            if (is.null(expected_ids)) {
+                stop("pywork contract: output '", nm,
+                     "' requires input IDs but none available", call. = FALSE)
+            }
+            got <- .pywork_read_col_ids(full, spec$format %||% "csv")
+            if (!identical(got, as.character(expected_ids))) {
+                stop("pywork contract: output '", nm,
+                     "' column IDs differ from input IDs", call. = FALSE)
             }
         } else if (identical(ids_mode, "self")) {
             got <- .pywork_read_id_col(full, spec$format %||% "csv", spec$id_col)

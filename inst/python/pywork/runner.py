@@ -48,13 +48,21 @@ class Job:
         self.adapter_version = contract.get("adapter_version") or ""
         # Paths stay relative to the job dir so they can be handed straight
         # to third-party CLIs; cwd of the runner is always the job dir.
-        self.inputs = {k: v["path"] for k, v in contract.get("inputs", {}).items()}
+        self.inputs = {
+            k: (v["path"] if isinstance(v["path"], str)
+                else (v["path"][0] if len(v["path"]) == 1 else list(v["path"])))
+            for k, v in contract.get("inputs", {}).items()
+        }
         self.outputs = contract.get("outputs", {})
         self.params = dict(contract.get("params", {}))
         self.device = contract.get("device", "cpu")
         self.seed = contract.get("seed")
         self.spatial = contract.get("spatial")
         self.input_ids = input_ids
+        # Opaque adapter-managed checkpoint directory. When the contract
+        # declares resume_from, R materialised prior checkpoints here.
+        self.checkpoints = Path(contract.get("checkpoints", "checkpoints"))
+        self.resume_from = contract.get("resume_from")
 
 
 def load_entry(entry):
@@ -118,7 +126,25 @@ def _col_names(value, ncols):
     return [f"V{i + 1}" for i in range(ncols)]
 
 
-def _write_table(value, ids, out_path, spec):
+def _column_ids(value, given_ids, spec, job):
+    """Column IDs for an `ids = "input_cols"` output (cells as columns)."""
+    if hasattr(value, "columns"):
+        cols = [str(x) for x in value.columns]
+    else:
+        ncols = len(value[0]) if len(value) else 0
+        cols = [f"V{i + 1}" for i in range(ncols)]
+    if given_ids is not None and list(given_ids) != cols:
+        raise ValueError(
+            f"output '{spec.get('name')}': returned column IDs differ from table columns")
+    if spec.get("ids") == "input_cols" and job.input_ids is not None:
+        if cols != list(job.input_ids):
+            raise ValueError(
+                f"output '{spec.get('name')}': column IDs differ from input IDs "
+                f"(got {len(cols)}, expected {len(job.input_ids)})")
+    return cols
+
+
+def _write_table(value, ids, out_path, spec, given_ids=None, job=None):
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if spec.get("format") == "parquet":
@@ -133,7 +159,14 @@ def _write_table(value, ids, out_path, spec):
         if has_ids and len(ids) != len(df):
             raise ValueError(
                 f"output '{spec.get('name')}': {len(ids)} IDs for {len(df)} rows")
-        if has_ids:
+        if spec.get("ids") == "input_cols":
+            col_ids = _column_ids(value, given_ids, spec, job)
+            feat = ([str(x) for x in value.index]
+                    if hasattr(value, "index") and len(value.index) == len(df)
+                    else [f"V{i + 1}" for i in range(len(df))])
+            df.insert(0, "feature", feat)
+            df.columns = ["feature"] + [str(x) for x in col_ids]
+        elif has_ids:
             id_name = spec.get("id_col") if isinstance(spec.get("id_col"), str) else "id"
             df.insert(0, id_name, [str(x) for x in ids])
         df.to_parquet(out_path, index=False)
@@ -146,6 +179,14 @@ def _write_table(value, ids, out_path, spec):
     if has_ids and len(ids) != len(rows):
         raise ValueError(
             f"output '{spec.get('name')}': {len(ids)} IDs for {len(rows)} rows")
+    if spec.get("ids") == "input_cols":
+        col_ids = _column_ids(value, given_ids, spec, job)
+        with _open_text(out_path, "wt") as f:
+            w = csv.writer(f, delimiter=sep, lineterminator="\n")
+            w.writerow([""] + [str(x) for x in col_ids])
+            for row in rows:
+                w.writerow(row)
+        return
     with _open_text(out_path, "wt") as f:
         w = csv.writer(f, delimiter=sep, lineterminator="\n")
         w.writerow(([""] if has_ids else []) + header)
@@ -199,6 +240,21 @@ def _read_ids(path, spec):
         return out
 
 
+def _read_col_ids(path, spec):
+    """Read column IDs from an `ids = "input_cols"` artifact."""
+    if spec.get("format") == "parquet":
+        import pyarrow.parquet as pq
+        names = pq.ParquetFile(path).schema_arrow.names
+    else:
+        with _open_text(path, "rt") as f:
+            r = csv.reader(f, delimiter="\t" if spec.get("format") == "tsv" else ",")
+            try:
+                names = next(r)
+            except StopIteration:
+                names = []
+    return [str(x) for x in names[1:]] if names else []
+
+
 def _dims(path, spec):
     """(n_rows, n_cols) from a table artifact; n_cols excludes the ID column."""
     if spec.get("format") == "parquet":
@@ -248,10 +304,19 @@ def _resolve_output(value, name, spec, job):
     else:
         ids = None
 
+    if ids_mode == "input_cols" and job.input_ids is not None and \
+            not isinstance(value, (str, Path)) and hasattr(value, "columns"):
+        cols = [str(x) for x in value.columns]
+        if len(set(cols)) != len(cols) or set(cols) != set(job.input_ids):
+            raise ValueError(
+                f"output '{name}': column IDs differ from input IDs "
+                f"(got {len(cols)}, expected {len(job.input_ids)})")
+        value = value[[c for c in job.input_ids]]
+
     if isinstance(value, (str, Path)):
         _promote(value, dst)
         return ids
-    _write_table(value, ids, dst, spec)
+    _write_table(value, ids, dst, spec, given_ids=given_ids, job=job)
     return ids
 
 
@@ -268,12 +333,15 @@ def main():
 
     # Input integrity: every declared input must exist and match its sha256.
     for name, desc in contract.get("inputs", {}).items():
-        p = Path(desc["path"])
-        if not p.exists():
-            raise SystemExit(f"declared input '{name}' missing: {p}")
-        want = desc.get("sha256")
-        if want and sha256_path(p) != want:
-            raise SystemExit(f"declared input '{name}' sha256 mismatch: {p}")
+        paths = [desc["path"]] if isinstance(desc["path"], str) else desc["path"]
+        wants = ([desc["sha256"]] if isinstance(desc.get("sha256"), str)
+                 else (desc.get("sha256") or [None] * len(paths)))
+        for p_str, want in zip(paths, wants):
+            p = Path(p_str)
+            if not p.exists():
+                raise SystemExit(f"declared input '{name}' missing: {p}")
+            if want and sha256_path(p) != want:
+                raise SystemExit(f"declared input '{name}' sha256 mismatch: {p}")
     t_load = time.time() - t_start
 
     input_ids = None
@@ -343,6 +411,14 @@ def main():
                     f"(got {len(got)}, expected {len(job.input_ids)})")
             id_check = "input"
             assert_ids[name] = got
+        elif ids_mode == "input_cols":
+            got = _read_col_ids(path, spec)
+            if got != list(job.input_ids):
+                raise SystemExit(
+                    f"output '{name}' column IDs differ from input IDs "
+                    f"(got {len(got)}, expected {len(job.input_ids)})")
+            id_check = "input_cols"
+            assert_ids[name] = got
         elif ids_mode == "self":
             got = _read_ids(path, spec)
             if not got:
@@ -379,7 +455,8 @@ def main():
                  "write_s": round(t_write, 3),
                  "total_s": round(time.time() - t_start, 3)},
         job_id=contract["job_id"],
-        extra={"contract_version": 2, "env": env_report},
+        extra={"contract_version": 2, "env": env_report,
+               "resume_from": contract.get("resume_from")},
     )
     print("JOB_DONE", json.dumps({k: v["dims"] for k, v in
                                   zip(outputs_spec, manifest_outputs)}))

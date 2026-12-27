@@ -1,3 +1,16 @@
+# pywork 0.1.0.021
+
+* Fourth-adapter generality improvements (driven by a multi-stage pySCENIC
+  adapter, no downstream coupling):
+  - `ids = "input_cols"` output contract for feature x input-ID matrices
+    (column IDs verified against input IDs, re-indexed to input order;
+    `pywork_read_table/matrix(orient = "columns")` transposes back);
+  - `resume_from` in `pywork_contract()`: copies prior `checkpoints/` into
+    the new job's opaque `job.checkpoints` (never hard-links, so in-place
+    checkpoint writes cannot corrupt the previous job);
+  - multi-path inputs (`pywork_input(vector_of_paths)`) with per-file
+    SHA-256 and content-addressed input reuse, for reference panels / DBs.
+
 # pywork 0.1.0.020
 
 * `pywork_job_gc()`: retention-based job cleanup (`keep_last`,

@@ -22,8 +22,10 @@ pywork_output(
 `.gz` suffix ignored).}
 
 \item{ids}{ID contract: `"input"` (row IDs must equal the job's input
-IDs exactly), `"self"` (output carries its own row IDs), or NULL
-(no row ID contract, e.g. ligand-receptor tables).}
+IDs exactly), `"input_cols"` (column IDs must equal the job's input
+IDs exactly — for feature x cell matrices), `"self"` (output carries
+its own row IDs), or NULL (no row ID contract, e.g. ligand-receptor
+tables).}
 
 \item{id_col}{Column name holding row IDs, or NULL for the first column.
 Integer indices are 1-based on the R side and converted for Python.}

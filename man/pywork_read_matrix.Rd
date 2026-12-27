@@ -4,7 +4,13 @@
 \alias{pywork_read_matrix}
 \title{Read a tabular artifact as a matrix}
 \usage{
-pywork_read_matrix(path, ids = NULL, sep = ",", id_col = 1)
+pywork_read_matrix(
+  path,
+  ids = NULL,
+  sep = ",",
+  id_col = 1,
+  orient = c("rows", "columns")
+)
 }
 \arguments{
 \item{path}{Artifact path (e.g. `res$artifacts$latent`).}
@@ -15,6 +21,10 @@ pywork_read_matrix(path, ids = NULL, sep = ",", id_col = 1)
 
 \item{id_col}{Column used as row names: `1` (default), a column name,
 or `NULL` for no row names.}
+
+\item{orient}{For `ids = "input_cols"` artifacts (feature x ID columns),
+`"columns"` transposes the table so rows become `ids` and columns become
+features; `"rows"` (default) keeps the on-disk orientation.}
 }
 \value{
 matrix with row names = IDs, column names preserved.

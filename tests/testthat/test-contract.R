@@ -232,6 +232,94 @@ test_that("v2 parquet output roundtrips between Python and R with ID checks", {
     expect_error(pywork::pywork_collect(res$jobdir), "row IDs differ from input IDs")
 })
 
+test_that("v2 input_cols ID contract validates column IDs and supports orient", {
+    skip_on_cran()
+    has_pa <- function(p) file.exists(p) &&
+        system2(p, c("-c", shQuote("import pyarrow")),
+                stdout = FALSE, stderr = FALSE) == 0L
+    py_cand <- Sys.getenv("PYWORK_TEST_PARQUET_PY", unset = "")
+    if (!nzchar(py_cand) || !has_pa(py_cand)) {
+        py_cand <- ""
+        for (d in list.files(path.expand("~/.cache/R/sclet/envs"),
+                             full.names = TRUE)) {
+            p <- file.path(d, "bin", "python3")
+            if (has_pa(p)) { py_cand <- p; break }
+        }
+    }
+    skip_if(!nzchar(py_cand), "no python with pyarrow available")
+    x <- .make_matrix_inputs()
+    ct <- pywork_contract(
+        entry = paste0(system.file("examples", "colwise_job.py",
+                                   package = "pywork"), ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(auc = pywork_output("artifacts/auc.parquet",
+                                           ids = "input_cols",
+                                           min_rows = 1, n_cols = 4)),
+        params = list(scale = 2), input_ids = x$ids,
+        adapter = "example-colwise", root = x$root)
+    res <- pywork_run_contract(ct, env = py_cand, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_identical(pywork:::.pywork_manifest_outputs(res$manifest)[[1]]$id_check,
+                     "input_cols")
+    auc <- pywork::pywork_read_matrix(res$artifacts$auc,
+                                      ids = x$ids, orient = "columns")
+    expect_identical(rownames(auc), x$ids)
+    expect_identical(colnames(auc), c("reg1", "reg2"))
+    expect_equal(unname(auc[, 1]), c(2, 4, 6, 8))
+    # Tamper with a column ID -> R-side validator rejects
+    df <- as.data.frame(arrow::read_parquet(res$artifacts$auc))
+    names(df)[2] <- "cellX"
+    arrow::write_parquet(df, res$artifacts$auc)
+    expect_error(pywork::pywork_collect(res$jobdir),
+                 "column IDs differ from input IDs")
+})
+
+test_that("v2 resume_from materialises opaque checkpoints into new job", {
+    skip_on_cran()
+    has_pa <- function(p) file.exists(p) &&
+        system2(p, c("-c", shQuote("import pyarrow")),
+                stdout = FALSE, stderr = FALSE) == 0L
+    py_cand <- Sys.getenv("PYWORK_TEST_PARQUET_PY", unset = "")
+    if (!nzchar(py_cand) || !has_pa(py_cand)) {
+        py_cand <- ""
+        for (d in list.files(path.expand("~/.cache/R/sclet/envs"),
+                             full.names = TRUE)) {
+            p <- file.path(d, "bin", "python3")
+            if (has_pa(p)) { py_cand <- p; break }
+        }
+    }
+    skip_if(!nzchar(py_cand), "no python with pyarrow available")
+    x <- .make_matrix_inputs()
+    entry <- paste0(system.file("examples", "colwise_job.py",
+                                package = "pywork"), ":run")
+    ct1 <- pywork_contract(
+        entry = entry, inputs = list(data = "inputs/data.csv"),
+        outputs = list(auc = pywork_output("artifacts/auc.parquet",
+                                           ids = "input_cols")),
+        params = list(scale = 10), input_ids = x$ids,
+        adapter = "example-resume", root = x$root)
+    r1 <- pywork_run_contract(ct1, env = py_cand, jobdir = x$root)
+    expect_equal(unname(pywork::pywork_read_matrix(
+        r1$artifacts$auc, ids = x$ids, orient = "columns")[, 1]),
+        c(10, 20, 30, 40))
+
+    # Second job resumes from r1's checkpoints (scale=10) despite scale=2
+    x2 <- .make_matrix_inputs()
+    ct2 <- pywork_contract(
+        entry = entry, inputs = list(data = "inputs/data.csv"),
+        outputs = list(auc = pywork_output("artifacts/auc.parquet",
+                                           ids = "input_cols")),
+        params = list(scale = 2), input_ids = x2$ids,
+        resume_from = r1$jobdir, adapter = "example-resume", root = x2$root)
+    r2 <- pywork_run_contract(ct2, env = py_cand, jobdir = x2$root)
+    expect_identical(r2$manifest$resume_from,
+                     normalizePath(r1$jobdir, winslash = "/"))
+    expect_true(file.exists(file.path(x2$root, "checkpoints", "step1.txt")))
+    expect_equal(unname(pywork::pywork_read_matrix(
+        r2$artifacts$auc, ids = x2$ids, orient = "columns")[, 1]),
+        c(10, 20, 30, 40))
+})
+
 test_that("v2 env_verify gates execution and records environment fingerprint", {
     skip_on_cran()
     x <- .make_matrix_inputs()

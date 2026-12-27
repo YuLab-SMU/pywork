@@ -128,7 +128,8 @@ pywork_input_commit <- function(src, key = NULL, store = NULL) {
 #' @export
 pywork_input_path <- function(key, store = NULL) {
     store <- store %||% pywork_input_store()
-    if (is.null(store)) return(NULL)
+    if (is.null(store) || is.null(key) || !length(key) ||
+        is.na(key) || !nzchar(key)) return(NULL)
     p <- file.path(store, as.character(key))
     if (file.exists(p) || dir.exists(p)) p else NULL
 }

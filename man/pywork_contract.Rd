@@ -18,6 +18,7 @@ pywork_contract(
   seed = NULL,
   packages = character(),
   env_verify = character(),
+  resume_from = NULL,
   root = NULL
 )
 }
@@ -59,6 +60,11 @@ the job's interpreter before `run(job)` starts. The runner records each
 module's version in `manifest$env$modules`, so a broken environment
 fails immediately with a clear message and every job carries its
 environment fingerprint.}
+
+\item{resume_from}{Optional prior job directory or checkpoint directory
+to resume from. Its `checkpoints/` contents are materialised into the
+new job's `checkpoints/` (hard links, copy fallback) and exposed to
+`run(job)` as `job.checkpoints`; pywork imposes no format on them.}
 
 \item{root}{Job directory containing the written inputs; defaults to
 `getwd()`. Used to resolve relative input paths and sha256 computation.}
