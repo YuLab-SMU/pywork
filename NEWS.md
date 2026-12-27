@@ -1,3 +1,13 @@
+# pywork 0.1.0.023
+
+* `format = "json"` v2 outputs for small non-tabular results (label vectors,
+  metadata lists), with independent JSON syntax validation and
+  `pywork_read_json_artifact()`; mixed-format contracts (JSON + parquet with
+  different ID contracts) supported.
+* Fix `pywork_output(id_col = "<name>")`: string column names are preserved
+  instead of being coerced to integer indices; the runner no longer tries to
+  insert a duplicate ID column when the named column already exists.
+
 # pywork 0.1.0.022
 
 * `pywork_write_mtx()` writes a format-neutral mtx directory (`matrix.mtx`,

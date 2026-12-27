@@ -184,3 +184,12 @@ pywork_read_matrix <- function(path, ids = NULL, sep = ",", id_col = 1,
     as.matrix(pywork_read_table(path, ids = ids, sep = sep, id_col = id_col,
                                 orient = orient))
 }
+
+#' Read a JSON artifact produced by a pywork job
+#'
+#' @param path Artifact path (e.g. `res$artifacts$terminal_states`).
+#' @return Parsed R object (`jsonlite::fromJSON(..., simplifyVector = TRUE)`).
+#' @export
+pywork_read_json_artifact <- function(path) {
+    jsonlite::fromJSON(path, simplifyVector = TRUE)
+}

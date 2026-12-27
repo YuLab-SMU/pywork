@@ -147,6 +147,10 @@ def _column_ids(value, given_ids, spec, job):
 def _write_table(value, ids, out_path, spec, given_ids=None, job=None):
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if spec.get("format") == "json":
+        out_path.write_text(json.dumps(
+            value, default=lambda o: str(o), ensure_ascii=False))
+        return
     if spec.get("format") == "parquet":
         try:
             import pandas as pd
@@ -168,7 +172,8 @@ def _write_table(value, ids, out_path, spec, given_ids=None, job=None):
             df.columns = ["feature"] + [str(x) for x in col_ids]
         elif has_ids:
             id_name = spec.get("id_col") if isinstance(spec.get("id_col"), str) else "id"
-            df.insert(0, id_name, [str(x) for x in ids])
+            if id_name not in df.columns:
+                df.insert(0, id_name, [str(x) for x in ids])
         df.to_parquet(out_path, index=False)
         return
     sep = "\t" if spec.get("format") == "tsv" else ","
@@ -257,6 +262,8 @@ def _read_col_ids(path, spec):
 
 def _dims(path, spec):
     """(n_rows, n_cols) from a table artifact; n_cols excludes the ID column."""
+    if spec.get("format") == "json":
+        return None, None
     if spec.get("format") == "parquet":
         import pyarrow.parquet as pq
         md = pq.ParquetFile(path).metadata
@@ -393,14 +400,15 @@ def main():
         if not path.exists():
             raise SystemExit(f"output '{name}' not on disk: {path}")
         n_rows, n_cols = _dims(path, spec)
-        min_rows = spec.get("min_rows")
-        if min_rows is not None and n_rows < int(min_rows):
-            raise SystemExit(
-                f"output '{name}' has {n_rows} rows, contract requires >= {min_rows}")
-        want_cols = spec.get("n_cols")
-        if want_cols is not None and n_cols != int(want_cols):
-            raise SystemExit(
-                f"output '{name}' has {n_cols} columns, contract requires {want_cols}")
+        if n_rows is not None:
+            min_rows = spec.get("min_rows")
+            if min_rows is not None and n_rows < int(min_rows):
+                raise SystemExit(
+                    f"output '{name}' has {n_rows} rows, contract requires >= {min_rows}")
+            want_cols = spec.get("n_cols")
+            if want_cols is not None and n_cols != int(want_cols):
+                raise SystemExit(
+                    f"output '{name}' has {n_cols} columns, contract requires {want_cols}")
         ids_mode = spec.get("ids")
         id_check = None
         if ids_mode == "input":
@@ -429,7 +437,8 @@ def main():
             "name": name,
             "path": str(path).replace("\\", "/"),
             "format": spec.get("format"),
-            "dims": {"n_rows": n_rows, "n_cols": n_cols},
+            "dims": (None if n_rows is None else
+                     {"n_rows": n_rows, "n_cols": n_cols}),
             "id_check": id_check,
         })
     t_write = time.time() - t_write

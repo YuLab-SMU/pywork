@@ -362,3 +362,49 @@ test_that("v2 supports fire-and-forget submit + attach + collect", {
     expect_identical(res$job$status, "succeeded")
     expect_true(file.exists(res$artifacts$latent))
 })
+
+test_that("v2 supports mixed formats: JSON metadata + parquet input-keyed matrix", {
+    skip_on_cran()
+    skip_if_not(requireNamespace("arrow", quietly = TRUE), "arrow not installed")
+    py_cand <- Sys.getenv("PYWORK_TEST_PARQUET_PY", unset = "")
+    if (!nzchar(py_cand) || system2(py_cand, c("-c", shQuote("import pyarrow")),
+                                    stdout = FALSE, stderr = FALSE) != 0L) {
+        py_cand <- ""
+        for (d in list.files(path.expand("~/.cache/R/sclet/envs"),
+                             full.names = TRUE)) {
+            p <- file.path(d, "bin", "python3")
+            if (file.exists(p) && system2(p, c("-c", shQuote("import pyarrow")),
+                                          stdout = FALSE, stderr = FALSE) == 0L) {
+                py_cand <- p; break
+            }
+        }
+    }
+    skip_if(!nzchar(py_cand), "no python with pyarrow available")
+    x <- .make_matrix_inputs()
+    a <- tempfile("mixed-", fileext = ".py")
+    writeLines(c(
+        "import pandas as pd",
+        "def run(job):",
+        "    return {",
+        "        'labels': ['A', 'B', 'A', 'B'],",
+        "        'latent': pd.DataFrame([[1.0, 2.0]] * 4,",
+        "                               columns=['d1', 'd2'],",
+        "                               index=list(job.input_ids))",
+        "    }"), a)
+    ct <- pywork_contract(
+        entry = paste0(a, ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(
+            labels = pywork_output("artifacts/labels.json", format = "json"),
+            latent = pywork_output("artifacts/latent.parquet",
+                                   ids = "input", min_rows = 1, n_cols = 2)),
+        input_ids = x$ids, adapter = "example-mixed", root = x$root)
+    res <- pywork_run_contract(ct, env = py_cand, jobdir = x$root)
+    expect_identical(res$job$status, "succeeded")
+    expect_identical(pywork_read_json_artifact(res$artifacts$labels),
+                     c("A", "B", "A", "B"))
+    expect_equal(dim(pywork_read_matrix(res$artifacts$latent, ids = x$ids)),
+                 c(4L, 2L))
+    expect_error(pywork_output("artifacts/x.json", ids = "input"),
+                 "cannot declare an ID contract")
+})

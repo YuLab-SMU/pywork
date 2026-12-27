@@ -141,6 +141,10 @@ entries (dry run by default).
   links: the new job may update checkpoints in place). `run(job)` sees
   `job.checkpoints` and `job.resume_from`; pywork imposes no checkpoint
   format. `manifest$resume_from` records provenance.
+- `format = "json"` outputs hold arbitrary JSON-serialisable values (small
+  metadata, label vectors) with no ID/dims contract; read back with
+  `pywork_read_json_artifact()`. A contract may mix JSON and parquet/CSV
+  outputs (each with its own `ids` mode).
 - Multi-path inputs: `pywork_input(c("inputs/db1.feather", ...))` declares
   a list of files with per-file SHA-256; `job.inputs[nm]` is a list of
   paths (or a single string when only one path is declared).

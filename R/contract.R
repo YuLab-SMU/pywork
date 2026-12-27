@@ -33,8 +33,10 @@ pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
 #' @param path Output path relative to the job dir (e.g.
 #'   `"artifacts/latent.csv.gz"`).
 #' @param format `"csv"` or `"tsv"`. Inferred from extension when NULL
-#'   (`.parquet` -> parquet, `.tsv` / `.tab` -> tsv, otherwise csv;
-#'   `.gz` suffix ignored).
+#'   (`.parquet` -> parquet, `.json` -> json, `.tsv` / `.tab` -> tsv,
+#'   otherwise csv; `.gz` suffix ignored). `json` outputs hold arbitrary
+#'   JSON-serialisable values (e.g. small metadata / label vectors) and
+#'   cannot declare `ids`.
 #' @param ids ID contract: `"input"` (row IDs must equal the job's input
 #'   IDs exactly), `"input_cols"` (column IDs must equal the job's input
 #'   IDs exactly — for feature x cell matrices), `"self"` (output carries
@@ -55,13 +57,19 @@ pywork_output <- function(path, format = NULL, ids = NULL,
     if (is.null(format)) {
         base <- sub("\\.gz$", "", tolower(path))
         format <- if (grepl("\\.parquet$", base)) "parquet" else if (
+            grepl("\\.json$", base)) "json" else if (
             grepl("\\.(tsv|tab)(\\.|$)", base)) "tsv" else "csv"
     }
-    format <- match.arg(format, c("csv", "tsv", "parquet"))
+    format <- match.arg(format, c("csv", "tsv", "parquet", "json"))
+    if (identical(format, "json") && !is.null(ids)) {
+        stop("pywork_output: json outputs cannot declare an ID contract",
+             call. = FALSE)
+    }
     if (!is.null(ids)) ids <- match.arg(ids, c("input", "input_cols", "self"))
     desc <- list(path = .pywork_fwd(path), format = format, ids = ids)
     if (!is.null(id_col)) {
-        desc$id_col <- if (is.numeric(id_col)) as.integer(id_col) - 1L else id_col
+        desc$id_col <- if (is.numeric(id_col)) as.integer(id_col) - 1L else
+            as.character(id_col)
     }
     if (!is.null(min_rows)) desc$min_rows <- as.integer(min_rows)
     if (!is.null(n_cols)) desc$n_cols <- as.integer(n_cols)
@@ -460,6 +468,16 @@ pywork_contract_write <- function(contract, jobdir) {
         if (!file.exists(full)) {
             stop("pywork contract: declared output '", nm,
                  "' artifact missing: ", mout$path, call. = FALSE)
+        }
+        if (identical(spec$format %||% "csv", "json")) {
+            # Existence is verified; validate JSON syntax independently.
+            tryCatch(jsonlite::fromJSON(full, simplifyVector = TRUE),
+                     error = function(e) {
+                         stop("pywork contract: output '", nm,
+                              "' invalid JSON: ", conditionMessage(e),
+                              call. = FALSE)
+                     })
+            next
         }
         # Independent R-side dims check (not just trusting manifest numbers)
         dims <- .pywork_file_dims(full, spec$format %||% "csv",
