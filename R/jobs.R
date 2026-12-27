@@ -101,3 +101,100 @@ pywork_job_delete <- function(job, force = FALSE) {
     }
     invisible(dir)
 }
+
+# ---- retention / garbage collection ----------------------------------------
+
+#' Garbage-collect old pywork jobs
+#'
+#' Applies a retention policy to job directories under `root`: jobs outside
+#' the newest `keep_last` and older than `max_age_days` are eligible.
+#' Running jobs are never touched; failed/cancelled jobs can be kept for
+#' debugging (`keep_failed = TRUE`). `"light"` mode removes the large
+#' `inputs/` and `artifacts/` trees while keeping `job.json`,
+#' `contract.json`, `manifest.json` and `logs/` for audit; `"full"` mode
+#' removes the whole job directory via [pywork_job_delete()]. Deleting
+#' hard-linked inputs never removes shared entries from
+#' [pywork_input_store()].
+#'
+#' @param root Jobs root directory; default [pywork_job_root()].
+#' @param keep_last Keep at least this many of the newest jobs (by
+#'   `submitted_at`). Use `0` to disable.
+#' @param max_age_days Only consider jobs older than this many days. Use
+#'   `Inf` to disable age-based selection.
+#' @param keep_failed If TRUE (default), keep failed / cancelled /
+#'   cleanup_incomplete jobs.
+#' @param keep_running If TRUE (default), never collect a job whose process
+#'   is alive (checked via pid, so detached jobs are safe).
+#' @param mode `"light"` (default) removes `inputs/` and `artifacts/` only;
+#'   `"full"` removes the whole job directory.
+#' @param dry_run If TRUE (default), report what would be collected without
+#'   deleting anything.
+#' @return Invisibly, a data.frame of selected jobs with `id`, `dir`,
+#'   `status`, `submitted_at`, `size_mb`, `mode`; empty when nothing matched.
+#' @export
+pywork_job_gc <- function(root = pywork_job_root(), keep_last = 5L,
+                          max_age_days = 30, keep_failed = TRUE,
+                          keep_running = TRUE, mode = c("light", "full"),
+                          dry_run = TRUE) {
+    mode <- match.arg(mode)
+    dirs <- list.dirs(root, recursive = FALSE, full.names = TRUE)
+    rows <- lapply(dirs, function(d) {
+        js <- .pywork_read_json(file.path(d, "job.json"))
+        if (is.null(js)) return(NULL)
+        pid <- js$pid %||% NA_integer_
+        alive <- isTRUE(suppressWarnings(.pywork_pid_alive(pid)))
+        st <- js$status %||% "unknown"
+        if (alive && identical(st, "running")) st <- "running"
+        size <- sum(file.info(list.files(d, recursive = TRUE,
+                                         full.names = TRUE))$size, na.rm = TRUE)
+        data.frame(id = js$job_id %||% basename(d), dir = d, status = st,
+                   submitted_at = js$submitted_at %||% NA_character_,
+                   alive = alive,
+                   size_mb = round(size / (1024^2), 3),
+                   stringsAsFactors = FALSE)
+    })
+    tab <- do.call(rbind, Filter(Negate(is.null), rows))
+    if (is.null(tab) || !nrow(tab)) {
+        return(invisible(data.frame(id = character(), dir = character(),
+                                    status = character(),
+                                    submitted_at = character(),
+                                    size_mb = numeric(), mode = character(),
+                                    stringsAsFactors = FALSE)))
+    }
+    tab <- tab[order(tab$submitted_at, decreasing = TRUE, na.last = TRUE), ,
+               drop = FALSE]
+    sel <- rep(TRUE, nrow(tab))
+    if (keep_last > 0) sel[seq_len(min(as.integer(keep_last), nrow(tab)))] <- FALSE
+    if (is.finite(max_age_days)) {
+        ts <- suppressWarnings(as.POSIXct(tab$submitted_at,
+                                          format = "%Y-%m-%dT%H:%M:%S%z"))
+        age <- as.numeric(difftime(Sys.time(), ts, units = "days"))
+        sel[is.na(age) | age <= max_age_days] <- FALSE
+    }
+    if (isTRUE(keep_running)) {
+        sel[tab$alive | tab$status == "running"] <- FALSE
+    }
+    if (isTRUE(keep_failed)) {
+        sel[tab$status %in% c("failed", "cancelled", "cleanup_incomplete")] <- FALSE
+    }
+    out <- tab[sel, c("id", "dir", "status", "submitted_at", "size_mb"),
+               drop = FALSE]
+    out$mode <- mode
+    rownames(out) <- NULL
+    if (!dry_run && nrow(out)) {
+        for (i in seq_len(nrow(out))) {
+            d <- out$dir[i]
+            if (identical(mode, "light")) {
+                unlink(file.path(d, "inputs"), recursive = TRUE, force = TRUE)
+                unlink(file.path(d, "artifacts"), recursive = TRUE, force = TRUE)
+                js <- .pywork_read_json(file.path(d, "job.json"))
+                js$gc_light <- TRUE
+                js$gc_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+                .pywork_write_json(file.path(d, "job.json"), js)
+            } else {
+                pywork_job_delete(d)
+            }
+        }
+    }
+    invisible(out)
+}

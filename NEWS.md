@@ -1,3 +1,12 @@
+# pywork 0.1.0.020
+
+* `pywork_job_gc()`: retention-based job cleanup (`keep_last`,
+  `max_age_days`, `keep_failed`, `keep_running`, `dry_run`). `"light"` mode
+  removes `inputs/` and `artifacts/` while preserving `job.json`,
+  `contract.json`, `manifest.json` and `logs/` for audit; `"full"` deletes
+  the whole job directory. Running detached jobs are never collected, and
+  hard-linked shared inputs survive cleanup.
+
 # pywork 0.1.0.019
 
 * Content-addressed input store: `pywork_input_store()`,

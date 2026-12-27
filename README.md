@@ -129,6 +129,15 @@ POSIX, `Scripts/python.exe` on Windows). On Windows cancelling a job is a
 hard terminate - Windows has no SIGINT delivery to another process - so
 the graceful KeyboardInterrupt path is POSIX-only.
 
+## Job retention / cleanup
+
+`pywork_jobs()` lists jobs and `pywork_job_delete()` removes one;
+`pywork_job_gc()` applies a retention policy (`keep_last`, `max_age_days`,
+`keep_failed`, `keep_running`, `dry_run = TRUE` by default). `"light"` mode
+reclaims the large `inputs/` and `artifacts/` trees while keeping the
+manifest, contract and logs for audit; never collects a running detached
+job, and shared input-store entries survive cleanup.
+
 ## Input deduplication (v2)
 
 `pywork_contract_write()` commits each declared input once to a
