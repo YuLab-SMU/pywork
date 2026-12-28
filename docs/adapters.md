@@ -385,6 +385,23 @@ file's own dimensions in its own orientation — for an AnnData h5ad that
 is obs x vars; for a genes x cells CSV it is genes x cells. They are
 provenance for audit, not a contract claim the validator enforces.
 
+## 4.1 Execution backends
+
+`pywork_submit()`'s `backend` argument is `"local"` by default; the
+`pywork_run*` family passes it through. When R is itself launched by Slurm,
+**use `"local"`**: the launcher inherits the allocation's cgroup and limits,
+and `scancel` of the outer job kills the whole process tree. `sbatch` from
+inside an allocation is an anti-pattern.
+
+`backend = list(name = "slurm", sbatch_args = ...)` is for R on a
+login/submit node outside an allocation that wants to dispatch a job
+asynchronously and reconnect later with `pywork_attach()`; it uses
+`sbatch`/`squeue`/`scancel` with `--parsable` and records the job id in
+`job.json$backend$jobid`. `job.json$backend` carries provenance for both
+cases. The job dir (and for Slurm the interpreter) must be visible on the
+compute node at the same absolute path. pywork does not schedule, retry or
+manage dependencies.
+
 ## 5. Environments
 
 pywork's own files live under the application data directory returned by

@@ -17,6 +17,11 @@
 #'   [pywork_job_root()].
 #' @param stdout_file,stderr_file Where to redirect streams. Default: files
 #'   inside the jobdir (`logs/stdout.log`, `logs/stderr.log`).
+#' @param backend Execution backend: `"local"` (default, processx child) or
+#'   `"slurm"` (sbatch/squeue/scancel). A list `list(name = "slurm",
+#'   sbatch_args = c("--partition=gpu", ...))` passes extra sbatch options.
+#'   The job directory must be visible to the compute node under the same
+#'   path. See [pywork_backends()].
 #' @param detach If TRUE (default), the Python process is launched with
 #'   `cleanup = FALSE` so it **survives the R session** — closing R,
 #'   RStudio or even `kill -9` on R leaves the job running; reconnect later
@@ -29,9 +34,14 @@
 pywork_submit <- function(script, args = character(), env = NULL,
                           params = list(), jobdir = NULL,
                           stdout_file = NULL, stderr_file = NULL,
-                          detach = TRUE) {
+                          detach = TRUE, backend = "local") {
     if (!file.exists(script)) stop("script not found: ", script, call. = FALSE)
-    python <- pywork_python(env)
+    spec <- .pywork_backend_validate(.pywork_backend_spec(backend))
+    # Slurm uses `spec$python` when given (module/venv on the compute node),
+    # otherwise this resolved interpreter; the path must be visible on the
+    # compute node (shared filesystem).
+    python <- if (identical(spec$name, "slurm") &&
+                  !is.null(spec$python)) spec$python else pywork_python(env)
     envdir <- .pywork_envdir(env)
 
     if (is.null(jobdir)) {
@@ -63,14 +73,12 @@ pywork_submit <- function(script, args = character(), env = NULL,
     } else {
         c(normalizePath(script), args)
     }
-    proc <- processx::process$new(
-        python,
-        cmd,
-        stdout = out_f, stderr = err_f,
-        env    = .pywork_clean_env(envdir),
-        wd     = jobdir,
-        cleanup = !isTRUE(detach)
-    )
+    # Put the resolved interpreter first for backends whose command is run
+    # directly; processx-based backends take it as their first argument.
+    full_cmd <- c(python, cmd)
+    started <- .pywork_backend_submit(spec, full_cmd, jobdir, out_f, err_f,
+                                      detach)
+    proc <- started$proc
 
     # Write job.json after the process starts so the pid is in the file
     # from the beginning: if R is killed right after submit, attach() can
@@ -84,13 +92,14 @@ pywork_submit <- function(script, args = character(), env = NULL,
         detach   = isTRUE(detach),
         status   = "running",
         submitted_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-        pid      = proc$get_pid()
+        pid      = started$pid,
+        backend  = started$backend_info
     )
     .pywork_write_json(file.path(jobdir, "job.json"), job_json)
 
     job <- list(id = id, dir = normalizePath(jobdir), script = script,
                 python = python, env = env, params = params, proc = proc,
-                started_at = Sys.time())
+                backend = spec$name, started_at = Sys.time())
     class(job) <- "pywork_job"
     .pywork_jobs[[id]] <- job
     # refresh status once in case the process already exited
@@ -119,18 +128,21 @@ pywork_status <- function(job) {
         return(js$status %||% "unknown")
     }
     proc <- job$proc
-    alive <- proc$is_alive()
     js <- .pywork_read_json(file.path(job$dir, "job.json"))
+    alive <- if (is.null(proc)) .pywork_backend_alive(job, js)
+             else proc$is_alive()
     status <- js$status %||% "submitted"
 
     if (alive) {
         if (status != "running") {
             status <- "running"
-            js$status <- "running"; js$pid <- proc$get_pid()
+            js$status <- "running"
+            if (!is.null(proc)) js$pid <- proc$get_pid()
             .pywork_write_json(file.path(job$dir, "job.json"), js)
         }
     } else {
-        code <- proc$get_exit_status()
+        code <- if (is.null(proc)) (.pywork_read_exit_code(job$dir) %||% 0L)
+                else proc$get_exit_status()
         new <- if (identical(code, 0L) || identical(code, 0)) "succeeded" else "failed"
         if (!identical(status, new) && status %in% c("submitted", "running")) {
             status <- new
@@ -140,7 +152,7 @@ pywork_status <- function(job) {
         }
         # detach handle on terminal states
         if (status %in% c("succeeded", "failed", "cancelled")) {
-            try(proc$finalize(), silent = TRUE)
+            if (!is.null(proc)) try(proc$finalize(), silent = TRUE)
             if (exists(job$id, envir = .pywork_jobs, inherits = FALSE)) {
                 rm(list = job$id, envir = .pywork_jobs)
             }
@@ -210,23 +222,23 @@ pywork_logs <- function(job, tail = 50L, stream = c("stdout", "stderr", "both"))
 #' @export
 pywork_cancel <- function(job, grace = 10) {
     if (inherits(job, "pywork_job_ref")) {
-        # No processx handle: signal the launcher and its recorded adapter
-        # child directly.
-        if (!.pywork_ref_alive(job)) {
+        # No processx handle (attached ref): use the backend's liveness and
+        # cancellation hooks (local pid signals or scancel for Slurm).
+        js <- .pywork_read_json(file.path(job$dir, "job.json"))
+        if (!.pywork_backend_alive(job, js)) {
             return(invisible(pywork_status(job)))
         }
-        .pywork_signal_ref(job, "INT")
+        .pywork_backend_cancel(job, js, "TERM")
         t0 <- Sys.time()
-        while (.pywork_ref_alive(job) &&
+        while (.pywork_backend_alive(job, js) &&
                as.numeric(difftime(Sys.time(), t0, units = "secs")) < grace) {
             Sys.sleep(0.2)
         }
-        if (.pywork_ref_alive(job)) {
-            .pywork_signal_ref(job, "KILL")
+        if (.pywork_backend_alive(job, js)) {
+            .pywork_backend_cancel(job, js, "KILL")
             Sys.sleep(0.5)
         }
-        js <- .pywork_read_json(file.path(job$dir, "job.json"))
-        if (!.pywork_ref_alive(job)) {
+        if (!.pywork_backend_alive(job, js)) {
             js$status <- "cancelled"
             ec <- .pywork_read_exit_code(job$dir)
             if (!is.null(ec)) js$exit_code <- ec
@@ -238,6 +250,17 @@ pywork_cancel <- function(job, grace = 10) {
         return(invisible(js$status))
     }
     proc <- job$proc
+    # Remote backends have no local process handle.
+    if (is.null(proc)) {
+        js <- .pywork_read_json(file.path(job$dir, "job.json"))
+        .pywork_backend_cancel(job, js, "TERM")
+        Sys.sleep(0.5)
+        alive <- .pywork_backend_alive(job, js)
+        js$status <- if (alive) "cleanup_incomplete" else "cancelled"
+        js$finished_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+        .pywork_write_json(file.path(job$dir, "job.json"), js)
+        return(invisible(js$status))
+    }
     if (!proc$is_alive()) {
         return(invisible(pywork_status(job)))
     }

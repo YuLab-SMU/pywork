@@ -10,6 +10,7 @@ pywork_run_contract(
   jobdir = NULL,
   timeout = Inf,
   wait = TRUE,
+  backend = "local",
   ...
 )
 }
@@ -28,6 +29,9 @@ jobdir and id so [pywork_attach()] can reconnect.}
 
 \item{wait}{If FALSE, returns the `pywork_job` handle immediately
 (fire-and-forget); the caller drives status/wait/cancel itself.}
+
+\item{backend}{Execution backend passed to [pywork_submit()]; see
+[pywork_backends()].}
 
 \item{...}{Extra args passed to [pywork_submit()] (e.g. `detach`).}
 }

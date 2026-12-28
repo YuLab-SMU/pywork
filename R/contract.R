@@ -570,18 +570,22 @@ pywork_contract_write <- function(contract, jobdir) {
 #' the contract. This is the recommended v2 entry point.
 #'
 #' @param contract A `pywork_contract` object.
+#' @param backend Execution backend passed to [pywork_submit()]; see
+#'   [pywork_backends()].
 #' @inheritParams pywork_run
 #' @return [pywork_collect()] result: `list(manifest, jobdir, artifacts, job)`.
 #' @export
 pywork_run_contract <- function(contract, env = NULL, jobdir = NULL,
-                                timeout = Inf, wait = TRUE, ...) {
+                                timeout = Inf, wait = TRUE,
+                                backend = "local", ...) {
     if (!inherits(contract, "pywork_contract")) {
         stop("pywork_run_contract: expected a pywork_contract object",
              call. = FALSE)
     }
     if (is.null(jobdir)) jobdir <- pywork_jobdir(contract$adapter %||% "job")
     pywork_contract_write(contract, jobdir)
-    job <- pywork_submit_contract(contract, env = env, jobdir = jobdir, ...)
+    job <- pywork_submit_contract(contract, env = env, jobdir = jobdir,
+                                  backend = backend, ...)
     if (!wait) return(job)
     st <- pywork_wait(job, timeout = timeout)
     if (identical(st, "running")) {
@@ -605,7 +609,7 @@ pywork_run_contract <- function(contract, env = NULL, jobdir = NULL,
 #' @return A `pywork_job` handle.
 #' @export
 pywork_submit_contract <- function(contract, env = NULL, jobdir = NULL,
-                                   detach = TRUE, ...) {
+                                   detach = TRUE, backend = "local", ...) {
     if (!inherits(contract, "pywork_contract")) {
         stop("pywork_submit_contract: expected a pywork_contract object",
              call. = FALSE)
@@ -618,5 +622,5 @@ pywork_submit_contract <- function(contract, env = NULL, jobdir = NULL,
     }
     pywork_submit(runner, args = c("--contract", "contract.json"), env = env,
                   params = contract$params, jobdir = jobdir,
-                  detach = detach, ...)
+                  detach = detach, backend = backend, ...)
 }

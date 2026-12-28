@@ -12,7 +12,8 @@ pywork_submit(
   jobdir = NULL,
   stdout_file = NULL,
   stderr_file = NULL,
-  detach = TRUE
+  detach = TRUE,
+  backend = "local"
 )
 }
 \arguments{
@@ -39,6 +40,12 @@ inside the jobdir (`logs/stdout.log`, `logs/stderr.log`).}
 RStudio or even `kill -9` on R leaves the job running; reconnect later
 with [pywork_attach()]. If FALSE, processx cleans up the child when
 the job object is garbage-collected or R exits normally.}
+
+\item{backend}{Execution backend: `"local"` (default, processx child) or
+`"slurm"` (sbatch/squeue/scancel). A list `list(name = "slurm",
+sbatch_args = c("--partition=gpu", ...))` passes extra sbatch options.
+The job directory must be visible to the compute node under the same
+path. See [pywork_backends()].}
 }
 \value{
 An object of class `"pywork_job"` (list with `id`, `dir`,

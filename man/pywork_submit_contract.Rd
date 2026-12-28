@@ -4,7 +4,14 @@
 \alias{pywork_submit_contract}
 \title{Submit a v2 contract job without waiting}
 \usage{
-pywork_submit_contract(contract, env = NULL, jobdir = NULL, detach = TRUE, ...)
+pywork_submit_contract(
+  contract,
+  env = NULL,
+  jobdir = NULL,
+  detach = TRUE,
+  backend = "local",
+  ...
+)
 }
 \arguments{
 \item{contract}{A `pywork_contract` object.}
@@ -20,6 +27,12 @@ pywork_submit_contract(contract, env = NULL, jobdir = NULL, detach = TRUE, ...)
 RStudio or even `kill -9` on R leaves the job running; reconnect later
 with [pywork_attach()]. If FALSE, processx cleans up the child when
 the job object is garbage-collected or R exits normally.}
+
+\item{backend}{Execution backend: `"local"` (default, processx child) or
+`"slurm"` (sbatch/squeue/scancel). A list `list(name = "slurm",
+sbatch_args = c("--partition=gpu", ...))` passes extra sbatch options.
+The job directory must be visible to the compute node under the same
+path. See [pywork_backends()].}
 
 \item{...}{Extra args passed to [pywork_submit()] (e.g. `stdout_file`).}
 }

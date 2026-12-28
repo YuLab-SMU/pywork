@@ -1,3 +1,18 @@
+# pywork 0.1.0.026
+
+* Execution backend abstraction: `pywork_submit()` gains `backend = "local"`
+  (default) or `"slurm"`; `pywork_run()`, `pywork_run_contract()` and
+  `pywork_submit_contract()` pass it through. `pywork_backends()` lists the
+  backends; `job.json$backend` records the backend and (for Slurm) the
+  cluster job id. Status, attach, wait and cancel now use backend hooks, so
+  a Slurm job submitted from a login node can be reattached from anywhere.
+* Slurm backend uses `sbatch`/`squeue`/`scancel` with `--parsable`, a thin
+  shell wrapper preserving launcher semantics, and `spec$python` /
+  `sbatch_args` for compute-node configuration. Mock-tested without a
+  cluster. Documented: inside a Slurm allocation keep `local` (the child
+  inherits the cgroup and limits); `slurm` is only for asynchronous
+  submission from a login/submit node.
+
 # pywork 0.1.0.025
 
 * Normalise `pywork_home()` to forward slashes on every platform so the

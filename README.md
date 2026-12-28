@@ -190,6 +190,35 @@ pywork_env_create("my-env", packages = c("anndata", "scanpy"))  # needs uv
 pywork_env_list()
 ```
 
+## Execution backends
+
+`pywork_submit()` accepts `backend = "local"` (default) or
+`backend = "slurm"`; `pywork_run()` / `pywork_run_contract()` /
+`pywork_submit_contract()` pass it through. `pywork_backends()` lists them.
+
+**When R itself runs under Slurm, keep `local`.** The launcher and its Python
+child inherit the allocation's cgroup, CPU/memory/GPU limits and node binding;
+`scancel` of the outer job kills the whole tree. Calling `sbatch` again from
+inside an allocation double-charges resources and is an anti-pattern.
+
+`"slurm"` exists for one topology: R on a login/submit node outside any
+allocation, handing a long job to a compute node asynchronously and returning
+(or reconnecting later from another node via `pywork_attach()`). It wraps
+`sbatch`/`squeue`/`scancel` with `--parsable`; the real cluster job id is
+recorded in `job.json$backend$jobid`:
+
+```r
+pywork_run_contract(ct, backend = list(name = "slurm",
+                                       sbatch_args = c("--partition=gpu",
+                                                       "--gres=gpu:1",
+                                                       "--time=2:00:00")))
+```
+
+Both cases require the job directory (and for `"slurm"` the interpreter path)
+to be visible on the compute node at the same absolute path. pywork does not
+schedule, retry or build dependency DAGs — that belongs to the caller or a
+workflow engine.
+
 ## Application directory layout
 
 pywork keeps all of its files under one application data directory obtained
@@ -221,5 +250,5 @@ uv-based `pywork_env_create()` with exact lock files, `pywork_run()` /
 `pywork_run_contract()`, single-source contract validation, artifact
 readers, content-addressed input store, `pywork_jobs()` /
 `pywork_job_delete()` / `pywork_job_gc()`, JSON/parquet/CSV/TSV/mtx IO,
-checkpoint resume. Deferred: Slurm/queue backend, progress API,
-additional downstream hosts.
+checkpoint resume, local and Slurm execution backends. Deferred: progress
+API, additional downstream hosts.

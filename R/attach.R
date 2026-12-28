@@ -131,7 +131,7 @@ pywork_attach <- function(job) {
     js <- .pywork_read_json(file.path(ref$dir, "job.json"))
     st <- js$status %||% ref$status %||% "unknown"
     if (st %in% c("submitted", "running")) {
-        if (.pywork_ref_alive(ref)) {
+        if (.pywork_backend_alive(ref, js)) {
             st <- "running"
         } else {
             # manifest.json is the success marker, and a recorded non-zero
