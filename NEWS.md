@@ -1,3 +1,9 @@
+# pywork 0.1.0.025
+
+* Normalise `pywork_home()` to forward slashes on every platform so the
+  roots' paths compare cleanly on Windows; the root-layout test now
+  normalises paths before comparison (CI-found).
+
 # pywork 0.1.0.024
 
 * All pywork files now live under the application data directory:

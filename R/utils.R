@@ -19,7 +19,7 @@
 pywork_home <- function() {
     root <- getOption("pywork.home",
         Sys.getenv("PYWORK_HOME", unset = .pywork_app_dir("data")))
-    root <- path.expand(root)
+    root <- normalizePath(path.expand(root), winslash = "/", mustWork = FALSE)
     dir.create(root, recursive = TRUE, showWarnings = FALSE)
     root
 }
