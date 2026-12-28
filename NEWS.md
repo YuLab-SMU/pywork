@@ -1,3 +1,9 @@
+# pywork 0.1.0.027
+
+* Harden the Slurm backend: `squeue`/`scancel` are checked with
+  `Sys.which()` before use, and POSIX-only mock tests are skipped on
+  Windows (CI-found).
+
 # pywork 0.1.0.026
 
 * Execution backend abstraction: `pywork_submit()` gains `backend = "local"`

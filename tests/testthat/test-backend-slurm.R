@@ -31,6 +31,7 @@ test_that("pywork_backends lists local and slurm", {
 
 test_that("slurm backend writes a wrapper, records jobid and tracks liveness", {
     skip_on_cran()
+    skip_on_os("windows")  # fake sbatch/squeue are POSIX shell scripts
     fake <- .make_fake_slurm(tempfile("fake-slurm-"))
     old_path <- Sys.getenv("PATH")
     old_state <- Sys.getenv("PYWORK_FAKE_STATE")
@@ -75,6 +76,7 @@ test_that("slurm backend writes a wrapper, records jobid and tracks liveness", {
 })
 
 test_that("slurm backend is refused when sbatch is absent", {
+    skip_on_os("windows")
     fake <- .make_fake_slurm(tempfile("fake-slurm-none-"))
     old_path <- Sys.getenv("PATH")
     Sys.setenv(PATH = fake$bin)
@@ -87,6 +89,7 @@ test_that("slurm backend is refused when sbatch is absent", {
 
 test_that("attached slurm ref reconciles and cancels through the backend", {
     skip_on_cran()
+    skip_on_os("windows")
     fake <- .make_fake_slurm(tempfile("fake-slurm-ref-"))
     old_path <- Sys.getenv("PATH")
     old_state <- Sys.getenv("PYWORK_FAKE_STATE")

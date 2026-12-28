@@ -164,6 +164,9 @@ pywork_backends <- function() c("local", "slurm")
 .pywork_slurm_alive <- function(ref, js) {
     jid <- .pywork_slurm_jobid(ref, js)
     if (is.null(jid) || !nzchar(jid)) return(FALSE)
+    if (!nzchar(Sys.which("squeue"))) {
+        return(.pywork_pid_alive(ref$pid) || .pywork_child_alive(ref$dir))
+    }
     out <- suppressWarnings(system2("squeue",
         c("-j", shQuote(jid), "-h", "-o", "%T"),
         stdout = TRUE, stderr = FALSE))
@@ -178,6 +181,7 @@ pywork_backends <- function() c("local", "slurm")
 
 .pywork_slurm_cancel <- function(ref, js, sig) {
     jid <- .pywork_slurm_jobid(ref, js)
+    if (!nzchar(Sys.which("scancel"))) return(invisible(NULL))
     if (!is.null(jid) && nzchar(jid)) {
         suppressWarnings(system2("scancel", shQuote(jid),
                                  stdout = FALSE, stderr = FALSE))
