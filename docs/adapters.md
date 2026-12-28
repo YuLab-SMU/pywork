@@ -387,6 +387,16 @@ provenance for audit, not a contract claim the validator enforces.
 
 ## 5. Environments
 
+pywork's own files live under the application data directory returned by
+`pywork_home()` (`yulab.utils::user_dir("pywork", which = "data")`), with
+`jobs/`, `envs/` and `inputs/` beneath it; nothing is written directly into
+the user's home. Open `pywork_job_root()` / `pywork_env_root()` /
+`pywork_input_store()` to see the resolved paths on a given machine. Each
+can be redirected with the matching `options(pywork.*_root)` or
+`PYWORK_*` variable. A downstream package is free to keep its own env
+cache (sclet: `yulab.utils::user_dir("sclet", which = "cache")/envs`,
+overridable via `SCLET_ENV_ROOT`).
+
 `env` accepts: python path, env dir, or pywork-managed env
 (`pywork_env_create()`). A downstream package with its own env naming
 (sclet's `"sclet_scvi_env"`, ...) resolves the name to a python path in

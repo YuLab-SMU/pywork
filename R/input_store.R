@@ -8,16 +8,16 @@
 
 #' Root directory of the content-addressed input store
 #'
-#' @return character(1) path (created if missing). Override with
+#' Defaults to `<pywork_home()>/inputs`. Override with
 #'   `options(pywork.input_store = ...)` or `PYWORK_INPUT_STORE`. Set the
 #'   option to `FALSE` to disable automatic input deduplication.
+#' @return character(1) path (created if missing), or NULL when disabled.
 #' @export
 pywork_input_store <- function() {
     opt <- getOption("pywork.input_store",
                      Sys.getenv("PYWORK_INPUT_STORE", unset = ""))
     if (identical(opt, FALSE)) return(NULL)
-    root <- if (nzchar(opt)) opt else
-        file.path(dirname(pywork_job_root()), "inputs")
+    root <- if (nzchar(opt)) opt else file.path(pywork_home(), "inputs")
     root <- path.expand(root)
     dir.create(root, recursive = TRUE, showWarnings = FALSE)
     root
@@ -204,11 +204,16 @@ pywork_content_key <- function(x) {
         x <- SummarizedExperiment::assay(x, "counts")
     }
     if (inherits(x, "sparseMatrix")) {
-        payload <- list(dim = dim(x),
-                        dimnames = dimnames(x),
-                        x = as.numeric(x@x),
-                        i = as.integer(x@i),
-                        p = as.integer(x@p))
+        # Normalise through dgCMatrix first: dgTMatrix carries @j/@i triplets
+        # instead of @p, and a raw component hash would differ for the same
+        # content in different sparse representations.
+        y <- if (methods::is(x, "CsparseMatrix")) x else
+            methods::as(x, "CsparseMatrix")
+        payload <- list(dim = dim(y),
+                        dimnames = dimnames(y),
+                        x = as.numeric(y@x),
+                        i = as.integer(y@i),
+                        p = as.integer(y@p))
     } else if (is.matrix(x)) {
         payload <- list(dim = dim(x), dimnames = dimnames(x),
                         x = as.numeric(x))

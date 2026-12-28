@@ -2,12 +2,13 @@
 
 #' Root directory for pywork-managed environments
 #'
-#' @return character(1) path (created if missing). Override with
+#' Defaults to `<pywork_home()>/envs`. Override with
 #'   `options(pywork.env_root = ...)` or `PYWORK_ENVS` env var.
+#' @return character(1) path (created if missing).
 #' @export
 pywork_env_root <- function() {
     root <- getOption("pywork.env_root",
-                      Sys.getenv("PYWORK_ENVS", unset = "~/pywork/envs"))
+        Sys.getenv("PYWORK_ENVS", unset = file.path(pywork_home(), "envs")))
     root <- path.expand(root)
     dir.create(root, recursive = TRUE, showWarnings = FALSE)
     root

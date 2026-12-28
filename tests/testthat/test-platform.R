@@ -48,3 +48,16 @@ test_that("env python layout detection handles POSIX and Windows venvs", {
     d3 <- tempfile("env-empty"); dir.create(d3)
     expect_error(pywork_python(d3), "Cannot resolve python")
 })
+
+test_that("pywork roots live in the application data directory, not home", {
+    skip_on_cran()
+    old <- options(pywork.home = NULL, pywork.job_root = NULL,
+                   pywork.env_root = NULL, pywork.input_store = NULL)
+    on.exit(options(old), add = TRUE)
+    home <- pywork_home()
+    expect_false(dirname(home) == path.expand("~"))
+    expect_identical(dirname(pywork_job_root()), home)
+    expect_identical(dirname(pywork_env_root()), home)
+    expect_identical(dirname(pywork_input_store()), home)
+    expect_true(dir.exists(pywork_job_root()))
+})

@@ -1,19 +1,43 @@
+# Application data directory for pywork, following the platform's user
+# directory conventions (yulab.utils::user_dir), instead of creating a
+# top-level "pywork" folder directly in the home directory.
+# (internal; no roxygen block)
+.pywork_app_dir <- function(which = c("data", "cache", "config")) {
+    which <- match.arg(which)
+    yulab.utils::user_dir("pywork", which = which)
+}
+
+#' Home directory for pywork's files
+#'
+#' Job directories, managed environments and the content-addressed input
+#' store all live under this application directory (data by default), not
+#' directly in the user's home. Override with `options(pywork.home = ...)`
+#' or the `PYWORK_HOME` environment variable.
+#'
+#' @return character(1) path (created if missing).
+#' @export
+pywork_home <- function() {
+    root <- getOption("pywork.home",
+        Sys.getenv("PYWORK_HOME", unset = .pywork_app_dir("data")))
+    root <- path.expand(root)
+    dir.create(root, recursive = TRUE, showWarnings = FALSE)
+    root
+}
+
 #' Job root directory
 #'
 #' All pywork jobs live under one directory so they survive the R session:
 #' a detached job keeps running after R exits or is killed, and a later
-#' session reconnects with [pywork_attach()]. Override with
-#' `options(pywork.job_root = ...)` or the `PYWORK_HOME` environment variable.
+#' session reconnects with [pywork_attach()]. Defaults to `<pywork_home()>/jobs`;
+#' override with `options(pywork.job_root = ...)`.
 #'
 #' @return character(1) path to the jobs root (created if missing).
 #' @export
 pywork_job_root <- function() {
-    root <- getOption("pywork.job_root",
-                      Sys.getenv("PYWORK_HOME", unset = "~/pywork"))
+    root <- getOption("pywork.job_root", file.path(pywork_home(), "jobs"))
     root <- path.expand(root)
-    jobs <- file.path(root, "jobs")
-    dir.create(jobs, recursive = TRUE, showWarnings = FALSE)
-    jobs
+    dir.create(root, recursive = TRUE, showWarnings = FALSE)
+    root
 }
 
 #' Create a fresh job directory

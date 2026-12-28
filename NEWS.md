@@ -1,3 +1,17 @@
+# pywork 0.1.0.024
+
+* All pywork files now live under the application data directory:
+  `pywork_home()` uses `yulab.utils::user_dir("pywork", which = "data")`
+  (e.g. `~/.local/share/R/pywork`), with `jobs/`, `envs/` and `inputs/`
+  beneath it; nothing is created directly in the user's home. Override
+  with `options(pywork.home=)` or `PYWORK_HOME`; the individual roots keep
+  their own options / `PYWORK_ENVS` / `PYWORK_INPUT_STORE`.
+* `pywork_content_key()` normalises any sparseMatrix through
+  `CsparseMatrix` before hashing, so a `dgTMatrix` and the same matrix as
+  `dgCMatrix` produce the same key (found by a real-data regression).
+* README/docs updated: current sclet adapter set, v2 quick start without
+  `engine=`, implemented GC, application directory layout.
+
 # pywork 0.1.0.023
 
 * `format = "json"` v2 outputs for small non-tabular results (label vectors,

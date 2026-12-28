@@ -23,16 +23,16 @@ dims, units and provenance before results are written back to R objects.
 ## Architecture
 
 pywork is the **protocol + runtime**; method adapters live in the package
-that owns the method (the sclet package ships the scVI, cell2location and
-CellPhoneDB adapters):
+that owns the method (the sclet package ships adapters for scVI,
+cell2location, CellPhoneDB, pySCENIC, CellOracle, CellRank and RegVelo):
 
 ```
-user calls R API (e.g. sclet::RunIntegration(engine = "pywork"))
-  -> adapter in the method package writes inputs/ (h5ad/csv + ID files)
-  -> pywork_submit()/pywork_run() starts the python script in a job dir
-  -> python adapter writes artifacts/ + manifest.json (pywork.cli /
-     pywork.manifest helpers are on PYTHONPATH automatically)
-  -> pywork_collect(): manifest + schema validation -> R object
+user calls R API (e.g. sclet::RunIntegration(method = "scVI"))
+  -> adapter in the method package writes inputs/ (mtx/parquet/csv + IDs)
+  -> pywork_run_contract() writes contract.json and starts pywork.runner
+  -> pywork.runner calls the adapter's run(job), writes artifacts/ +
+     manifest.json as the delivery report
+  -> pywork_collect(): contract + manifest validation -> R object
 ```
 
 Two contract styles share the same runtime and lifecycle:
@@ -57,15 +57,13 @@ library(sclet)
 
 # sce has a counts assay and a batch column in colData
 sce <- RunIntegration(sce, method = "scVI", batch = "batch",
-                      engine = "pywork", device = "cpu",
-                      epochs = 200, seed = 1)
+                      device = "cpu", epochs = 200, seed = 1)
 reducedDim(sce, "scVI")   # cells x latent, IDs validated on write-back
 
-# spatial deconvolution and cell-cell communication support the same engine
+# spatial deconvolution and cell-cell communication use the same engine
 sce <- RunSpatialDeconvolution(sce, sce_ref = ref,
-                               ref_group_key = "cell_type",
-                               engine = "pywork")
-sce <- RunCellPhoneDB(sce, group = "cell_type", engine = "pywork")
+                               ref_group_key = "cell_type")
+sce <- RunCellPhoneDB(sce, group = "cell_type")
 ```
 
 Authoring a new adapter (a method package): see
@@ -157,7 +155,7 @@ job, and shared input-store entries survive cleanup.
 ## Input deduplication (v2)
 
 `pywork_contract_write()` commits each declared input once to a
-content-addressed store (`pywork_input_store()`, default `~/pywork/inputs`)
+content-addressed store (`pywork_input_store()`, default `<pywork_home()>/inputs`)
 and hard-links it into job directories (copy fallback on cross-device or
 restricted Windows filesystems). Repeated jobs on the same input take one
 physical copy; `pywork_job_delete()` never removes shared inputs. Adapters
@@ -192,11 +190,36 @@ pywork_env_create("my-env", packages = c("anndata", "scanpy"))  # needs uv
 pywork_env_list()
 ```
 
+## Application directory layout
+
+pywork keeps all of its files under one application data directory obtained
+from `yulab.utils::user_dir("pywork", which = "data")` — e.g.
+`~/.local/share/R/pywork` on Linux — **never a top-level `~/pywork`
+folder**. Override with `options(pywork.home = ...)` or `PYWORK_HOME`.
+
+```r
+pywork_home()        # ~/.local/share/R/pywork
+pywork_job_root()    # <home>/jobs     — detached jobs, logs, manifests
+pywork_env_root()    # <home>/envs     — pywork-managed uv venvs
+pywork_input_store() # <home>/inputs   — shared content-addressed inputs
+```
+
+A downstream package can keep its own interpreter cache (sclet uses
+`yulab.utils::user_dir("sclet", which = "cache")/envs`, overridable via
+`SCLET_ENV_ROOT`); pywork does not impose a directory on its hosts. The
+three options `pywork.job_root`, `pywork.env_root` and
+`pywork.input_store` (plus the `PYWORK_ENVS` / `PYWORK_INPUT_STORE`
+environment variables) redirect individual roots. Older releases used
+`~/pywork/{jobs,envs,inputs}`; set `PYWORK_HOME` to that path if you need
+to keep using old jobs.
+
 ## Status
 
-Protocol v2 + runtime + python adapter helpers (0.1.0.x), with reference
-adapters in sclet (scVI, cell2location, CellPhoneDB). Implemented:
-detached jobs, `pywork_attach()`, uv-based `pywork_env_create()`,
-`pywork_run()` one-call pipeline, schema/manifest validation, artifact
-readers. Deferred: Slurm backend, job garbage collection / listing,
-additional downstream adapters.
+Protocol v2 + runtime + python adapter helpers (0.1.0.x), with seven
+reference adapters in sclet. Implemented: detached jobs, `pywork_attach()`,
+uv-based `pywork_env_create()` with exact lock files, `pywork_run()` /
+`pywork_run_contract()`, single-source contract validation, artifact
+readers, content-addressed input store, `pywork_jobs()` /
+`pywork_job_delete()` / `pywork_job_gc()`, JSON/parquet/CSV/TSV/mtx IO,
+checkpoint resume. Deferred: Slurm/queue backend, progress API,
+additional downstream hosts.

@@ -7,10 +7,10 @@
 pywork_input_store()
 }
 \value{
-character(1) path (created if missing). Override with
-  `options(pywork.input_store = ...)` or `PYWORK_INPUT_STORE`. Set the
-  option to `FALSE` to disable automatic input deduplication.
+character(1) path (created if missing), or NULL when disabled.
 }
 \description{
-Root directory of the content-addressed input store
+Defaults to `<pywork_home()>/inputs`. Override with
+  `options(pywork.input_store = ...)` or `PYWORK_INPUT_STORE`. Set the
+  option to `FALSE` to disable automatic input deduplication.
 }

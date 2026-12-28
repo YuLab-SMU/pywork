@@ -99,3 +99,14 @@ test_that("store GC removes unreferenced entries but keeps job inputs", {
     pywork_job_delete(jd)
     expect_true(file.exists(pa))
 })
+
+test_that("pywork_content_key normalises sparse representations", {
+    skip_on_cran()
+    set.seed(1)
+    m <- Matrix::rsparsematrix(6, 5, density = 0.4)
+    t <- suppressWarnings(methods::as(m, "TsparseMatrix"))
+    c <- methods::as(m, "generalMatrix")
+    expect_identical(pywork_content_key(t), pywork_content_key(c))
+    expect_false(identical(pywork_content_key(t),
+                           pywork_content_key(Matrix::rsparsematrix(6, 5, density = 0.4))))
+})

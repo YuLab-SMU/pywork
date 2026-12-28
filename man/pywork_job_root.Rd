@@ -12,6 +12,6 @@ character(1) path to the jobs root (created if missing).
 \description{
 All pywork jobs live under one directory so they survive the R session:
 a detached job keeps running after R exits or is killed, and a later
-session reconnects with [pywork_attach()]. Override with
-`options(pywork.job_root = ...)` or the `PYWORK_HOME` environment variable.
+session reconnects with [pywork_attach()]. Defaults to `<pywork_home()>/jobs`;
+override with `options(pywork.job_root = ...)`.
 }

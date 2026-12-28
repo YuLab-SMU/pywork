@@ -3,8 +3,6 @@
 .mk_gc_root <- function() {
     root <- file.path(tempfile("pywork-gc-"), "jobs")
     dir.create(root, recursive = TRUE)
-    old <- getOption("pywork.job_root")
-    options(pywork.job_root = dirname(root))
     make <- function(id, age_days, status = "succeeded", pid = 999999L) {
         d <- file.path(root, id)
         dir.create(file.path(d, "inputs"), recursive = TRUE, showWarnings = FALSE)
@@ -21,8 +19,7 @@
                  submitted_at = ts))
         d
     }
-    list(root = root, make = make,
-         restore = function() options(pywork.job_root = old))
+    list(root = root, make = make, restore = function() invisible(NULL))
 }
 
 test_that("pywork_job_gc respects keep_last, age, running and failed jobs", {
@@ -35,13 +32,14 @@ test_that("pywork_job_gc respects keep_last, age, running and failed jobs", {
     g$make("new-succ-2", 2)
     dir.create(file.path(g$root, "not-a-job"))
 
-    sel <- pywork_job_gc(dry_run = TRUE, keep_last = 2, max_age_days = 30)
+    sel <- pywork_job_gc(root = g$root, dry_run = TRUE,
+                         keep_last = 2, max_age_days = 30)
     expect_identical(sel$id, "old-succ")
     expect_identical(sel$mode, "light")
     expect_true(dir.exists(file.path(g$root, "old-succ")))
     # keep_failed = FALSE includes the failed job
-    sel2 <- pywork_job_gc(dry_run = TRUE, keep_last = 2, max_age_days = 30,
-                          keep_failed = FALSE)
+    sel2 <- pywork_job_gc(root = g$root, dry_run = TRUE, keep_last = 2,
+                          max_age_days = 30, keep_failed = FALSE)
     expect_setequal(sel2$id, c("old-succ", "old-fail"))
     # empty root
     expect_identical(nrow(pywork_job_gc(file.path(g$root, "not-a-job"), dry_run = TRUE)), 0L)
@@ -58,8 +56,8 @@ test_that("pywork_job_gc light mode keeps audit files and shared store", {
 
     d <- g$make("old-light", 60)
     pywork_input_link(src, file.path(d, "inputs", "cell_ids.txt"))
-    sel <- pywork_job_gc(dry_run = FALSE, keep_last = 0, max_age_days = 30,
-                         mode = "light")
+    sel <- pywork_job_gc(root = g$root, dry_run = FALSE, keep_last = 0,
+                         max_age_days = 30, mode = "light")
     expect_identical(sel$id, "old-light")
     expect_false(dir.exists(file.path(d, "inputs")))
     expect_false(dir.exists(file.path(d, "artifacts")))
@@ -77,8 +75,8 @@ test_that("pywork_job_gc full mode deletes old job directories", {
     g <- .mk_gc_root(); on.exit(g$restore(), add = TRUE)
     g$make("old-full", 60)
     g$make("fresh", 1)
-    sel <- pywork_job_gc(dry_run = FALSE, keep_last = 0, max_age_days = 30,
-                         mode = "full")
+    sel <- pywork_job_gc(root = g$root, dry_run = FALSE, keep_last = 0,
+                         max_age_days = 30, mode = "full")
     expect_identical(sel$id, "old-full")
     expect_false(dir.exists(file.path(g$root, "old-full")))
     expect_true(dir.exists(file.path(g$root, "fresh")))

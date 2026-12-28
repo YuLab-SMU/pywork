@@ -7,9 +7,9 @@
 pywork_env_root()
 }
 \value{
-character(1) path (created if missing). Override with
-  `options(pywork.env_root = ...)` or `PYWORK_ENVS` env var.
+character(1) path (created if missing).
 }
 \description{
-Root directory for pywork-managed environments
+Defaults to `<pywork_home()>/envs`. Override with
+  `options(pywork.env_root = ...)` or `PYWORK_ENVS` env var.
 }
