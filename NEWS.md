@@ -1,3 +1,9 @@
+# pywork 0.1.0.028
+
+* CI: use the `macos-15-intel` runner instead of `macos-latest` (now arm64
+  with capacity constraints); the macOS job was not being acquired by a
+  hosted runner for four consecutive runs.
+
 # pywork 0.1.0.027
 
 * Harden the Slurm backend: `squeue`/`scancel` are checked with
