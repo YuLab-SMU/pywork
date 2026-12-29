@@ -28,6 +28,13 @@ jobs:
         with:
           extra-packages: any::rcmdcheck
           needs: check
+      # Quarto's Rscript child on Windows does not inherit R CMD build's
+      # temporary library (quarto-dev/quarto-r#217), so install the package
+      # first and let the vignette find it in the regular library.
+      - name: Pre-install package for Quarto vignettes (Windows)
+        if: runner.os == 'Windows'
+        run: R CMD INSTALL .
+        shell: bash
       - uses: r-lib/actions/check-r-package@v2
         with:
           args: 'c("--no-manual")'

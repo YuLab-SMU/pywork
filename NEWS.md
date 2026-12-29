@@ -1,3 +1,10 @@
+# pywork 0.1.0.030
+
+* CI: pre-install the package on Windows before `R CMD check` so Quarto's
+  Rscript child can find it when re-building the `.qmd` vignettes. This
+  works around quarto-dev/quarto-r#217 (the `R_LIBS` environment variable
+  is not inherited across `quarto.exe` -> Rscript on Windows).
+
 # pywork 0.1.0.029
 
 * Add two Quarto vignettes (`.qmd`, `VignetteBuilder: quarto`):
