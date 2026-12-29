@@ -81,3 +81,12 @@ test_that("pywork_job_gc full mode deletes old job directories", {
     expect_false(dir.exists(file.path(g$root, "old-full")))
     expect_true(dir.exists(file.path(g$root, "fresh")))
 })
+
+test_that("pywork_job_gc returns an empty result when nothing is selected", {
+    skip_on_cran()
+    g <- .mk_gc_root()
+    g$make("fresh", 0)
+    empty <- pywork_job_gc(root = g$root, dry_run = TRUE)
+    expect_identical(nrow(empty), 0L)
+    expect_true("mode" %in% names(empty))
+})

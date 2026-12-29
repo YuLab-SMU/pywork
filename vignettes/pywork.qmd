@@ -1,0 +1,273 @@
+---
+title: "Running Python analyses from R with pywork"
+format:
+  html:
+    toc: true
+    embed-resources: true
+vignette: >
+  %\VignetteIndexEntry{Running Python analyses from R with pywork}
+  %\VignettePackage{pywork}
+  %\VignetteEngine{quarto::html}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+has_python <- nzchar(Sys.which("python3")) || nzchar(Sys.which("python"))
+old_home <- options(pywork.home = tempfile("pywork-vignette-home-"))
+vignette_home <- getOption("pywork.home")
+```
+
+pywork runs Python-only analyses from R without bridging R and Python
+objects in memory. Large data travels as files, small parameters as JSON,
+and every job is described by a contract that R writes before the job
+starts and checks against when it ends. The methods themselves (scVI,
+cell2location, CellPhoneDB, ...) are supplied by adapter packages such as
+sclet; pywork is the protocol and runtime they all share.
+
+pywork is aimed at **heavy, long-running** methods. For a quick interactive
+call into Python, reticulate may be simpler. A pywork job is a separate
+Python process: it can outlive the R session, be reattached from a later
+session, and its results are validated before they are read back.
+
+```{r}
+library(pywork)
+```
+
+```{r, echo = FALSE}
+if (!has_python) {
+    cat("This machine has no Python 3 interpreter on PATH, so the code ",
+        "chunks below are shown but not executed.\n")
+}
+```
+
+## How a job is put together
+
+A job is a directory. R writes the inputs and one `contract.json`; a
+generic Python runner loads the method adapter's `run(job)` function,
+writes the artifacts and finally `manifest.json`; R validates that
+delivery against the contract and reads the artifacts:
+
+```
+<jobdir>/
+  inputs/            data files + input IDs written by R
+  contract.json      expectations (inputs + SHA-256, params, outputs, IDs)
+  artifacts/         outputs written by the Python runner
+  manifest.json      delivery report written last = success marker
+  logs/              stdout, stderr, exit code
+```
+
+The contract is the **single source of truth** for what the job must
+produce. The manifest is the Python side's **report** of what it actually
+produced. `pywork_collect()` checks the report and independently re-reads
+output row IDs and dimensions from the files, so an adapter cannot pass by
+merely echoing the contract.
+
+## Quick start
+
+The first step is a job directory with an input table:
+
+```{r, eval = has_python}
+jobdir <- pywork_jobdir("matrix")
+ids <- paste0("cell", 1:4)
+write.csv(
+    data.frame(cell = ids, g1 = c(1, 2, 3, 4), g2 = c(5, 6, 7, 8)),
+    file.path(jobdir, "inputs", "data.csv"),
+    row.names = FALSE, quote = FALSE
+)
+```
+
+Next, declare what the job must produce. `entry` points at the adapter's
+`run()` function, `inputs` at files relative to the job directory,
+`outputs` at the expected artifacts, and `input_ids` records the row IDs the
+latent output must carry:
+
+```{r, eval = has_python}
+ct <- pywork_contract(
+    entry = paste0(
+        system.file("examples", "matrix_job.py", package = "pywork"), ":run"
+    ),
+    inputs = list(data = "inputs/data.csv"),
+    outputs = list(latent = pywork_output(
+        "artifacts/latent.csv.gz",
+        ids = "input", min_rows = 1, n_cols = 2
+    )),
+    params = list(scale = 2),
+    input_ids = ids,
+    adapter = "example-matrix",
+    root = jobdir
+)
+```
+
+`pywork_run_contract()` writes `contract.json`, submits the generic runner,
+waits and validates the result in one call:
+
+```{r, eval = has_python}
+res <- pywork_run_contract(ct, jobdir = jobdir)
+res$job$status
+```
+
+The result is a `pywork_collect()` object: the validated manifest, the job
+directory, resolved artifact paths and the job record. The output can now
+be read with the ID contract enforced:
+
+```{r, eval = has_python}
+pywork_read_matrix(res$artifacts$latent, ids = ids)
+```
+
+The manifest reports what was delivered, separate from what was asked:
+
+```{r, eval = has_python}
+out <- res$manifest$outputs
+out[, c("name", "path", "format", "id_check")]
+out$dims
+```
+
+A look inside the job directory:
+
+```{r, eval = has_python}
+list.files(jobdir, recursive = TRUE)
+```
+
+## Long-running jobs
+
+`pywork_run_contract()` waits for the job. For a heavy method, submit it
+without waiting and keep the job handle, which works with every lifecycle
+function:
+
+```{r, eval = has_python}
+jobdir2 <- pywork_jobdir("matrix-async")
+file.copy(file.path(jobdir, "inputs", "data.csv"),
+          file.path(jobdir2, "inputs", "data.csv"))
+ct2 <- pywork_contract(
+    entry = paste0(
+        system.file("examples", "matrix_job.py", package = "pywork"), ":run"
+    ),
+    inputs = list(data = "inputs/data.csv"),
+    outputs = list(latent = pywork_output(
+        "artifacts/latent.csv.gz",
+        ids = "input", min_rows = 1, n_cols = 2
+    )),
+    params = list(scale = 4),
+    input_ids = ids,
+    adapter = "example-matrix",
+    root = jobdir2
+)
+job <- pywork_run_contract(ct2, jobdir = jobdir2, wait = FALSE)
+pywork_wait(job)
+pywork_logs(job, tail = 1, stream = "stdout")
+res2 <- pywork_collect(job)
+res2$job$status
+```
+
+Jobs are detached by default: the Python process keeps running if R exits
+or crashes. A later R session reconnects by job id or job directory:
+
+```{r, eval = has_python}
+ref <- pywork_attach(job$id)
+pywork_status(ref)
+```
+
+The status is reconciled against the OS: a job whose process is no longer
+alive is `"succeeded"` when `manifest.json` exists and the recorded exit
+code is 0 (or unknown), and `"failed"` otherwise. Exit code 0 without a manifest
+is a failure, never a success.
+
+- `pywork_status()` / `pywork_wait()` — poll or block until the job leaves
+  `"submitted"`/`"running"`.
+- `pywork_logs()` — tail of stdout and stderr.
+- `pywork_cancel()` — SIGINT, then a kill after `grace` seconds (on Windows
+  cancel is a hard terminate).
+- `pywork_failure_reason()` — status, exit code and stderr tail in one
+  string. `pywork_run_contract()` includes it in the error raised for a
+  failed job.
+
+## Listing and cleaning up jobs
+
+```{r, eval = has_python}
+jobs <- pywork_jobs()
+table(jobs$status)
+```
+
+`pywork_job_delete()` removes one job directory (only directories with a
+`job.json` are accepted). `pywork_job_gc()` applies a retention policy and
+previews by default:
+
+```{r, eval = has_python}
+pywork_job_gc(dry_run = TRUE)   # returns, invisibly, the selected jobs
+nrow(pywork_job_gc(dry_run = TRUE))
+```
+
+`mode = "light"` (the default) removes `inputs/` and `artifacts/` while
+keeping the contract, manifest, logs and job record for audit;
+`mode = "full"` removes the whole job directory. Running jobs and (by
+default) failed jobs are never collected. Inputs in the shared store are
+not touched.
+
+## Environments
+
+`env` accepts a Python path, a virtual-environment directory, or the name of
+a pywork-managed environment. `NULL` uses the `python3`/`python` on PATH.
+pywork can build a reproducible environment with uv:
+
+```r
+pywork_env_create("my-env",
+                  packages = c("anndata", "scanpy"),
+                  verify = c("anndata"))
+pywork_env_lock("my-env", path = "inst/env/my-env.lock")
+pywork_env_list()
+```
+
+`pywork_env_lock()` writes exact `==` pins, which a method package can ship
+and a user can pass back as `lock =`. `verify` (and `env_verify` in a v2
+contract) imports the named modules for real: `pip install` succeeding is
+not proof that an environment works. The runner records the Python version,
+platform and verified module versions in `manifest$env`.
+
+## Execution backends
+
+```{r}
+pywork_backends()
+```
+
+`backend = "local"` is the default and the right choice even when R itself
+runs inside a Slurm allocation: the child process inherits the allocation's
+cgroup, limits and node binding, and `scancel` of the outer job kills the
+whole tree.
+
+`backend = list(name = "slurm", sbatch_args = ...)` is for R running on a
+login/submit node outside any allocation, handing a job to a compute node
+and reconnecting later with `pywork_attach()`. Both cases require the job
+directory (and for `"slurm"` the interpreter path) to be visible on the
+compute node at the same absolute path. pywork does not schedule, retry or
+build dependency DAGs.
+
+## Where pywork keeps its files
+
+All pywork files live under one application data directory, never directly
+in the home directory:
+
+```r
+pywork_home()        # e.g. ~/.local/share/R/pywork
+pywork_job_root()    # <home>/jobs
+pywork_env_root()    # <home>/envs
+pywork_input_store() # <home>/inputs — content-addressed input store
+```
+
+Override the home with `options(pywork.home = ...)` or `PYWORK_HOME`; each
+of the three roots has its own option and environment variable. This
+vignette used a temporary home, so its jobs are removed when the vignette
+finishes.
+
+## Next steps
+
+- `vignette("adapter-authoring")` walks through writing a v2 adapter:
+  contract fields, output ID modes, column-oriented matrices, JSON outputs
+  and checkpoints.
+- The full protocol reference, including the classic v1 schema/manifest
+  style, is `docs/adapters.md` in the source repository.
+
+```{r, cleanup, include = FALSE}
+options(old_home)
+unlink(vignette_home, recursive = TRUE, force = TRUE)
+```

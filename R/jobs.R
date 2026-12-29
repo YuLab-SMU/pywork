@@ -179,7 +179,7 @@ pywork_job_gc <- function(root = pywork_job_root(), keep_last = 5L,
     }
     out <- tab[sel, c("id", "dir", "status", "submitted_at", "size_mb"),
                drop = FALSE]
-    out$mode <- mode
+    out$mode <- rep(mode, nrow(out))
     rownames(out) <- NULL
     if (!dry_run && nrow(out)) {
         for (i in seq_len(nrow(out))) {

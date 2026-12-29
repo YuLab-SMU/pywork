@@ -1,0 +1,389 @@
+---
+title: "Authoring pywork adapters"
+format:
+  html:
+    toc: true
+    embed-resources: true
+vignette: >
+  %\VignetteIndexEntry{Authoring pywork adapters}
+  %\VignettePackage{pywork}
+  %\VignetteEngine{quarto::html}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+has_python <- nzchar(Sys.which("python3")) || nzchar(Sys.which("python"))
+old_home <- options(pywork.home = tempfile("pywork-adapter-vignette-"))
+vignette_home <- getOption("pywork.home")
+```
+
+An adapter lives in the package that owns the method. pywork supplies the
+runtime, the file contract and the validator; it knows nothing about any
+particular method or downstream package. This vignette walks through the
+recommended **contract v2** style, in which R writes one `contract.json`
+and the Python side is a single `run(job)` function. The complete protocol
+reference, including the classic v1 schema/manifest style, is
+`docs/adapters.md` in the source repository.
+
+```{r}
+library(pywork)
+```
+
+```{r, echo = FALSE}
+if (!has_python) {
+    cat("This machine has no Python 3 interpreter on PATH, so the code ",
+        "chunks below are shown but not executed.\n")
+}
+```
+
+## The adapter is one function
+
+```python
+def run(job):
+    adata = ad.read_h5ad(job.inputs["data"])
+    model = SCVI(adata, **job.params)
+    model.train()
+    return {"latent": (model.get_latent_representation(), adata.obs_names)}
+```
+
+No argparse, no manifest writing, no `.ids` sidecars. The generic runner
+(`pywork.runner`) verifies the inputs, calls `run(job)`, writes or promotes
+the outputs, checks IDs and dimensions, then writes `manifest.json` as the
+delivery report.
+
+## R side: declare the contract
+
+`pywork_contract()` records every expectation in one object:
+
+| argument | meaning |
+|---|---|
+| `entry` | `"path/to/adapter.py:run"` or `"package.module:run"` (defaults to `:run`) |
+| `inputs` | named list of paths or `pywork_input()` descriptors; resolved against `root` |
+| `outputs` | named list of paths or `pywork_output()` descriptors |
+| `params` | named list handed to `run(job)` as `job.params` |
+| `input_ids` / `input_ids_path` | expected input IDs, or a file holding them |
+| `spatial` | optional `pywork_spatial()`; must match the manifest exactly |
+| `device`, `seed` | handed to `run(job)` as `job.device` / `job.seed` |
+| `adapter`, `adapter_version` | recorded in the manifest |
+| `packages` | Python distributions whose versions the runner records |
+| `env_verify` | modules that must import before `run(job)` starts |
+| `resume_from` | prior job directory or checkpoint directory to resume from |
+| `root` | directory the relative input paths are resolved against (default `getwd()`) |
+
+SHA-256 is computed for every declared input at contract creation, so the
+runner can reject a file that changed after the job was described. The
+contract is then written to `<jobdir>/contract.json` by
+`pywork_contract_write()` (called for you by `pywork_run_contract()` and
+`pywork_submit_contract()`).
+
+## Python side: return artifacts by name
+
+`run(job)` receives:
+
+- `job.inputs` — declared input paths, relative to the job directory (the
+  runner's working directory), or a list of paths for a multi-path input;
+- `job.params`, `job.device`, `job.seed`, `job.spatial`;
+- `job.input_ids` — the contract's input IDs, or `None`;
+- `job.outputs` — the raw output descriptors;
+- `job.checkpoints`, `job.resume_from` — the opaque checkpoint directory
+  and its origin.
+
+The returned dict must have exactly the contract's output names. Each value
+can be:
+
+- `(matrix_or_dataframe, ids)` — written as a table under the contract
+  path, with IDs as the first column;
+- `matrix_or_dataframe` — for `ids = "input"` the runner fills the ID
+  column from `job.input_ids`;
+- `Path` / `str` — a file the adapter already produced (or that a
+  third-party CLI wrote); the runner promotes it to the contract path, then
+  reads IDs and dimensions;
+- any JSON-serialisable value — for `format = "json"` outputs.
+
+## Output descriptors
+
+`pywork_output(path, format, ids, id_col, min_rows, n_cols)` describes one
+artifact. `format` is inferred from the extension when `NULL`:
+`.parquet` → parquet, `.json` → json, `.tsv`/`.tab` → tsv, otherwise csv
+(a `.gz` suffix is ignored).
+
+`ids` selects the ID contract:
+
+| `ids` | requirement |
+|---|---|
+| `"input"` | output row IDs equal the input IDs exactly |
+| `"input_cols"` | output **column** IDs equal the input IDs exactly (feature × cell matrices) |
+| `"self"` | output has non-empty, unique IDs of its own |
+| `NULL` | no ID contract (ID-less tables) |
+
+`id_col` names the ID column (or is a 1-based index in R, converted for
+Python); `NULL` means the first column. For table outputs, `min_rows` and
+`n_cols` are checked by both the Python runner and the R validator,
+independently of any dims the manifest claims. JSON outputs have no ID/dims
+contract and reject `ids`, `min_rows` and `n_cols`.
+`pywork_validate_manifest()` re-reads the ID column and the dimensions from
+the file itself, so a corrupted or stale artifact is caught at collect time.
+
+On disk, a row-ID table stores the IDs in the first column; a column-ID
+table starts with an empty header cell followed by the column IDs. Parquet
+outputs use an explicit `"id"` column (or `id_col`) for row IDs and a
+`"feature"` column for `input_cols`; reading them back on the R side needs
+the `arrow` package, which is only in Suggests.
+
+## Worked example: column IDs and a JSON output
+
+The adapter below writes a feature × cell table and a small JSON metadata
+file. Writing the column-ID table directly is the escape hatch for adapters
+that do not use pandas; when a pandas DataFrame is returned instead, the
+runner reorders its columns to `job.input_ids` and validates the set.
+
+```{r, eval = has_python}
+adapter_py <- tempfile("colwise-adapter-", fileext = ".py")
+writeLines(c(
+    "import csv",
+    "from pathlib import Path",
+    "",
+    "def run(job):",
+    "    with open(job.inputs['counts'], newline='') as f:",
+    "        rows = list(csv.reader(f))",
+    "    ids = [r[0] for r in rows[1:]]",
+    "    features = rows[0][1:]",
+    "    scale = float(job.params.get('scale', 1.0))",
+    "    out = Path('artifacts/scaled.csv')",
+    "    with out.open('w', newline='') as f:",
+    "        w = csv.writer(f, lineterminator='\\n')",
+    "        w.writerow([''] + ids)",
+    "        for j, feature in enumerate(features):",
+    "            w.writerow([feature] + [float(r[j + 1]) * scale for r in rows[1:]])",
+    "    return {'scaled': out, 'meta': {'n_cells': len(ids), 'scale': scale}}"
+), adapter_py)
+
+jobdir <- pywork_jobdir("colwise")
+ids <- paste0("cell", 1:4)
+write.csv(
+    data.frame(cell = ids, g1 = c(1, 2, 3, 4), g2 = c(5, 6, 7, 8)),
+    file.path(jobdir, "inputs", "counts.csv"),
+    row.names = FALSE, quote = FALSE
+)
+ct <- pywork_contract(
+    entry = paste0(adapter_py, ":run"),
+    inputs = list(counts = "inputs/counts.csv"),
+    outputs = list(
+        scaled = pywork_output("artifacts/scaled.csv", ids = "input_cols",
+                               min_rows = 2, n_cols = 4),
+        meta = pywork_output("artifacts/meta.json", format = "json")
+    ),
+    params = list(scale = 10),
+    input_ids = ids,
+    adapter = "colwise-demo",
+    root = jobdir
+)
+res <- pywork_run_contract(ct, jobdir = jobdir)
+res$manifest$outputs[, c("name", "format", "id_check")]
+```
+
+The column-ID artifact is read back transposed, so rows are cells and
+columns are features; the JSON artifact is read with
+`pywork_read_json_artifact()`:
+
+```{r, eval = has_python}
+pywork_read_matrix(res$artifacts$scaled, ids = ids, orient = "columns")
+pywork_read_json_artifact(res$artifacts$meta)
+```
+
+## Checkpoints and resume
+
+`resume_from` copies a prior job's `checkpoints/` directory into the new
+job's `checkpoints/` (copies, never hard links, because the new job may
+update them in place). `run(job)` sees the directory as `job.checkpoints`
+and its origin as `job.resume_from`; pywork imposes no format on the files
+inside, and `manifest$resume_from` records the provenance.
+
+```{r, eval = has_python}
+resume_py <- tempfile("resume-adapter-", fileext = ".py")
+writeLines(c(
+    "import csv",
+    "from pathlib import Path",
+    "",
+    "def run(job):",
+    "    checkpoints = Path(job.checkpoints)",
+    "    checkpoints.mkdir(exist_ok=True)",
+    "    state = checkpoints / 'scale.txt'",
+    "    if state.exists():",
+    "        scale = float(state.read_text().strip())",
+    "    else:",
+    "        scale = float(job.params.get('scale', 1.0))",
+    "        state.write_text(str(scale))",
+    "    with open(job.inputs['data'], newline='') as f:",
+    "        rows = list(csv.reader(f))[1:]",
+    "    return {'latent': ([[float(x) * scale for x in r[1:]] for r in rows],",
+    "                       [r[0] for r in rows])}"
+), resume_py)
+
+make_resume_contract <- function(root, scale, resume_from = NULL) {
+    file.copy(file.path(jobdir, "inputs", "counts.csv"),
+              file.path(root, "inputs", "data.csv"))
+    pywork_contract(
+        entry = paste0(resume_py, ":run"),
+        inputs = list(data = "inputs/data.csv"),
+        outputs = list(latent = pywork_output(
+            "artifacts/latent.csv", ids = "input", n_cols = 2
+        )),
+        params = list(scale = scale),
+        input_ids = ids,
+        resume_from = resume_from,
+        adapter = "resume-demo",
+        root = root
+    )
+}
+
+run1_dir <- pywork_jobdir("resume-1")
+res1 <- pywork_run_contract(
+    make_resume_contract(run1_dir, scale = 2),
+    jobdir = run1_dir
+)
+run2_dir <- pywork_jobdir("resume-2")
+res2 <- pywork_run_contract(
+    make_resume_contract(run2_dir, scale = 100, resume_from = run1_dir),
+    jobdir = run2_dir
+)
+all.equal(pywork_read_matrix(res1$artifacts$latent, ids = ids),
+          pywork_read_matrix(res2$artifacts$latent, ids = ids))
+identical(normalizePath(res2$manifest$resume_from),
+          normalizePath(run1_dir))
+```
+
+The second job asked for `scale = 100` but resumed from the first job's
+checkpoint, whose stored scale is 2, so both artifacts are identical and the
+manifest records where the state came from.
+
+## Inputs: hashing, multi-path, and deduplication
+
+`pywork_input(path, sha256 = TRUE, dims = NULL)` describes an input; a
+directory is hashed recursively. A multi-path input is a character vector:
+
+```r
+inputs = list(
+    data = "inputs/data.csv",
+    reference = pywork_input(c("inputs/db1.csv", "inputs/db2.csv"))
+)
+```
+
+`run(job)` then sees `job.inputs$reference` as a list of paths (or a single
+string when only one path was declared). `dims`, when supplied, is recorded
+as provenance.
+
+When `pywork_contract_write()` sees a declared input inside the job
+directory, it commits the file once to the content-addressed store
+(`pywork_input_store()`) and hard-links it into the job directory (copy
+fallback). Repeated jobs on the same input share one physical copy, and
+deleting a job never removes shared inputs.
+
+An adapter can skip writing an unchanged input altogether by keying it with
+`pywork_content_key()`:
+
+```r
+key <- pywork_content_key(sce_subset)
+if (is.null(pywork_input_path(key))) {
+    write_input(jobdir, "data.h5ad")
+    pywork_input_commit(file.path(jobdir, "inputs", "data.h5ad"), key = key)
+} else {
+    pywork_input_link(pywork_input_path(key),
+                      file.path(jobdir, "inputs", "data.h5ad"), key = key)
+}
+```
+
+For matrix data, `pywork_write_mtx()` writes a format-neutral mtx directory
+(`matrix.mtx`, `features.tsv`, `barcodes.tsv`; features × barcodes) that
+scipy, CellPhoneDB, 10x tools and similar methods read natively, avoiding
+an h5ad/anndata version coupling:
+
+```{r, eval = has_python}
+mtx_dir <- file.path(tempfile("mtx-"), "counts")
+mat <- matrix(1:6, nrow = 2,
+              dimnames = list(c("g1", "g2"), c("cell1", "cell2", "cell3")))
+pywork_write_mtx(mat, mtx_dir)
+list.files(mtx_dir)
+```
+
+## Environments and the `env_verify` gate
+
+A method package can ship an exact lock file and have pywork create and
+verify the environment:
+
+```r
+# once, by the method package author, from a working environment:
+pywork_env_lock("/path/to/working/env",
+                path = "inst/env/my_method.lock")
+
+# on a user's machine:
+pywork_env_create("my_method",
+                  lock = system.file("env", "my_method.lock",
+                                     package = "yourpkg"),
+                  python = "3.12",
+                  verify = c("anndata", "my_method_module"))
+```
+
+`env_verify` in the contract makes the runner import those modules before
+`run(job)` starts, and records the Python version, executable, platform and
+module versions in `manifest$env`. A broken environment fails immediately
+with a clear message instead of deep inside the method. Every job then
+carries its own environment fingerprint.
+
+## Standalone debugging
+
+The runner can be started by hand in a job directory, which is useful when
+an adapter fails and you want the traceback directly:
+
+```bash
+cd <jobdir>
+PYTHONPATH=$(Rscript -e 'cat(pywork::pywork_python_lib())') \
+    python -m pywork.runner --contract contract.json
+```
+
+`pywork_python_lib()` is the directory holding the `pywork` Python package
+(`pywork.runner`, `pywork.manifest`, the launcher). `pywork_python(env)`
+resolves the same interpreter the R side would use. All logs of a submitted
+job are in `<jobdir>/logs/`; `pywork_failure_reason(jobdir)` summarises them.
+
+## Testing your adapter
+
+- **Positive**: a small synthetic input end-to-end, guarded with
+  `skip_on_cran()` and a Python availability check.
+- **Negative**: hand-built manifests that violate the contract must be
+  rejected by `pywork_validate_manifest()` — duplicate, unknown or missing
+  IDs, missing artifacts, dimension violations, spatial mismatches. For v2
+  the runner also rejects a wrong `contract_version`, a tampered input
+  (SHA-256 mismatch), and outputs whose names differ from the contract.
+- **Parity** (for methods that have an existing implementation): same
+  environment, seed and parameters; acceptance is that the cross-backend
+  delta is no larger than the same-backend rerun delta, because stochastic
+  trainers are not bit-reproducible.
+
+## Classic (v1) adapters
+
+Contract v2 is the recommended style for new adapters, but every v1 API
+remains intact and tested: `pywork_schema()` describes the outputs, the
+Python adapter writes `manifest.json` itself via `pywork.cli` /
+`pywork.manifest` and writes `.ids` sidecars, and `pywork_run()` /
+`pywork_submit()` drive it. The runtime detects a job by the presence of a
+`contract.json` with `contract_version = 2` and otherwise applies the v1
+validator. See `docs/adapters.md` for the v1 manifest layout, ID-file
+conventions and standard CLI flags.
+
+## Where to read more
+
+- `docs/adapters.md` — the complete protocol reference (v1 and v2),
+  job directory layout, manifest fields, backends, environments and
+  adapter testing requirements.
+- `inst/examples/matrix_job.py`, `colwise_job.py` and
+  `passthrough_job.py` in the source package (reachable via
+  `system.file("examples", ..., package = "pywork")`) — minimal v2
+  adapters covering row IDs, column IDs + checkpoints, and third-party
+  CLI passthrough.
+
+```{r, cleanup, include = FALSE}
+options(old_home)
+unlink(vignette_home, recursive = TRUE, force = TRUE)
+```

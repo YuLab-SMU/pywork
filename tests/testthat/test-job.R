@@ -47,8 +47,10 @@ test_that("exit-0-without-manifest is not success", {
     jobdir <- tempfile("pywork-liar")
     job <- pywork_submit(f, env = NULL, jobdir = jobdir)
     st <- pywork_wait(job, timeout = 60)
-    # status is 'succeeded' by exit code, but collect must fail on manifest
-    expect_error(pywork_collect(job), "manifest")
+    expect_identical(st, "failed")
+    expect_identical(pywork_status(job), "failed")
+    expect_identical(pywork_status(pywork_attach(jobdir)), "failed")
+    expect_error(pywork_collect(job), "not 'succeeded'")
 })
 
 test_that("cancel stops a running job cleanly", {

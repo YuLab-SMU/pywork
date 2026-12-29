@@ -32,11 +32,12 @@ pywork_input <- function(path, sha256 = TRUE, dims = NULL) {
 #'
 #' @param path Output path relative to the job dir (e.g.
 #'   `"artifacts/latent.csv.gz"`).
-#' @param format `"csv"` or `"tsv"`. Inferred from extension when NULL
-#'   (`.parquet` -> parquet, `.json` -> json, `.tsv` / `.tab` -> tsv,
-#'   otherwise csv; `.gz` suffix ignored). `json` outputs hold arbitrary
-#'   JSON-serialisable values (e.g. small metadata / label vectors) and
-#'   cannot declare `ids`.
+#' @param format Output format: `"csv"`, `"tsv"`, `"parquet"` or `"json"`.
+#'   Inferred from extension when NULL (`.parquet` -> parquet,
+#'   `.json` -> json, `.tsv` / `.tab` -> tsv, otherwise csv; `.gz` suffix
+#'   ignored). `json` outputs hold arbitrary JSON-serialisable values
+#'   (e.g. small metadata / label vectors) and cannot declare `ids`,
+#'   `min_rows` or `n_cols`.
 #' @param ids ID contract: `"input"` (row IDs must equal the job's input
 #'   IDs exactly), `"input_cols"` (column IDs must equal the job's input
 #'   IDs exactly — for feature x cell matrices), `"self"` (output carries
@@ -63,6 +64,10 @@ pywork_output <- function(path, format = NULL, ids = NULL,
     format <- match.arg(format, c("csv", "tsv", "parquet", "json"))
     if (identical(format, "json") && !is.null(ids)) {
         stop("pywork_output: json outputs cannot declare an ID contract",
+             call. = FALSE)
+    }
+    if (identical(format, "json") && (!is.null(min_rows) || !is.null(n_cols))) {
+        stop("pywork_output: json outputs cannot declare min_rows/n_cols",
              call. = FALSE)
     }
     if (!is.null(ids)) ids <- match.arg(ids, c("input", "input_cols", "self"))

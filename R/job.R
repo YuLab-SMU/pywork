@@ -143,7 +143,11 @@ pywork_status <- function(job) {
     } else {
         code <- if (is.null(proc)) (.pywork_read_exit_code(job$dir) %||% 0L)
                 else proc$get_exit_status()
-        new <- if (identical(code, 0L) || identical(code, 0)) "succeeded" else "failed"
+        # manifest.json is the success marker: exit 0 alone is not success.
+        has_manifest <- file.exists(file.path(job$dir, "manifest.json"))
+        new <- if (has_manifest &&
+                   (identical(code, 0L) || identical(code, 0))) "succeeded" else
+            "failed"
         if (!identical(status, new) && status %in% c("submitted", "running")) {
             status <- new
             js$status <- new; js$exit_code <- code

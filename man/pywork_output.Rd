@@ -17,11 +17,12 @@ pywork_output(
 \item{path}{Output path relative to the job dir (e.g.
 `"artifacts/latent.csv.gz"`).}
 
-\item{format}{`"csv"` or `"tsv"`. Inferred from extension when NULL
-(`.parquet` -> parquet, `.json` -> json, `.tsv` / `.tab` -> tsv,
-otherwise csv; `.gz` suffix ignored). `json` outputs hold arbitrary
-JSON-serialisable values (e.g. small metadata / label vectors) and
-cannot declare `ids`.}
+\item{format}{Output format: `"csv"`, `"tsv"`, `"parquet"` or `"json"`.
+Inferred from extension when NULL (`.parquet` -> parquet,
+`.json` -> json, `.tsv` / `.tab` -> tsv, otherwise csv; `.gz` suffix
+ignored). `json` outputs hold arbitrary JSON-serialisable values
+(e.g. small metadata / label vectors) and cannot declare `ids`,
+`min_rows` or `n_cols`.}
 
 \item{ids}{ID contract: `"input"` (row IDs must equal the job's input
 IDs exactly), `"input_cols"` (column IDs must equal the job's input

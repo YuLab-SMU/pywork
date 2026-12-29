@@ -85,11 +85,17 @@ test_that("attach() reconciles dead pid: manifest -> succeeded, none -> failed",
 })
 
 test_that("detach=FALSE records cleanup semantics in job.json", {
-    script <- write_sleeper(5)
+    script <- tempfile(fileext = ".py")
+    writeLines(c(
+        'import time',
+        'from pathlib import Path',
+        'time.sleep(1)',
+        'Path("manifest.json").write_text("{}")'
+    ), script)
     job <- pywork_submit(script, env = NULL, detach = FALSE)
     js <- jsonlite::read_json(file.path(job$dir, "job.json"),
                               simplifyVector = TRUE)
     expect_false(isTRUE(js$detach))
-    pywork_wait(job, timeout = 30)
+    expect_identical(pywork_wait(job, timeout = 30), "succeeded")
     expect_identical(pywork_status(job), "succeeded")
 })

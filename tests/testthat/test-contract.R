@@ -143,6 +143,10 @@ test_that("v2 R-side validation independently re-reads output IDs", {
 test_that("v2 contract constructors validate their arguments", {
     expect_error(pywork_output("artifacts/x.csv", ids = "bogus"))
     expect_error(pywork_output("artifacts/x.csv", format = "xlsx"))
+    expect_error(pywork_output("artifacts/meta.json", format = "json",
+                               min_rows = 1), "min_rows/n_cols")
+    expect_error(pywork_output("artifacts/meta.json", format = "json",
+                               n_cols = 2), "min_rows/n_cols")
     expect_error(pywork_contract(entry = "", inputs = list(), outputs = list()))
     expect_error(pywork_contract(entry = "a.py:run", inputs = list(a = "no-such-file"),
                                  outputs = list(o = "artifacts/o.csv")))

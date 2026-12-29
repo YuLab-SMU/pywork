@@ -1,3 +1,22 @@
+# pywork 0.1.0.029
+
+* Add two Quarto vignettes (`.qmd`, `VignetteBuilder: quarto`):
+  `vignette("pywork")` covers running Python methods from R (the v2
+  contract, reading artifacts, the job lifecycle, environments and
+  backends), and `vignette("adapter-authoring")` covers writing a v2
+  adapter (contract fields, output ID modes, column-oriented matrices,
+  JSON outputs, checkpoint resume and environment gates). Both examples
+  use only a stock Python 3 interpreter and are skipped when Python is
+  unavailable.
+* `pywork_job_gc()` no longer errors when no job is selected for
+  collection (the empty result now keeps its `mode` column).
+* `pywork_status()` / `pywork_wait()` no longer report `"succeeded"` for a
+  process that exits 0 without writing `manifest.json`; the manifest remains
+  the success marker, matching `pywork_attach()` and the documentation.
+* `pywork_output()` rejects `min_rows` / `n_cols` on JSON outputs instead of
+  silently ignoring them; docs for `format`, `ids` and `.json` inference
+  updated (also regenerated `man/pywork_output.Rd`).
+
 # pywork 0.1.0.028
 
 * CI: use the `macos-15-intel` runner instead of `macos-latest` (now arm64

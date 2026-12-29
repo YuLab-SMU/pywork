@@ -66,13 +66,17 @@ Return values per output name:
 - `Path` / `str` — file already produced (e.g. by a third-party CLI);
   runner promotes it to the contract path if needed, then reads dims/IDs.
 
-`pywork_output(path, format = NULL, ids = c(NULL, "input", "self"),
+`pywork_output(path, format = NULL, ids = c(NULL, "input", "input_cols", "self"),
 id_col = NULL, min_rows = NULL, n_cols = NULL)`:
 `ids = "input"` requires exact equality with the contract's input IDs;
+`ids = "input_cols"` requires exact equality between the output's column IDs
+and the input IDs (feature x cell matrices);
 `ids = "self"` requires non-empty, unique row IDs (named via `id_col`,
 e.g. CellPhoneDB's `id_cp_interaction`), no input ID comparison;
 `ids = NULL` for ID-less outputs. `format` is inferred from extension
-(`.parquet` → parquet, `.tsv`/`.tab` → tsv, else csv; `.gz` suffix ignored).
+(`.parquet` → parquet, `.json` → json, `.tsv`/`.tab` → tsv, else csv;
+`.gz` suffix ignored). JSON outputs cannot declare `ids`, `min_rows` or
+`n_cols`.
 Parquet outputs use an explicit `"id"` column (overridable via `id_col`)
 so R `arrow` and Python `pyarrow` agree on row IDs; `pywork_read_matrix()`
 auto-detects `.parquet`. No `.ids` sidecars.

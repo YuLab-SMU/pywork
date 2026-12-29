@@ -92,6 +92,14 @@ pywork_status(job); pywork_logs(job); pywork_wait(job)
 res <- pywork_collect(job, schema = my_schema)
 ```
 
+## Quarto vignettes
+
+- `vignette("pywork")` — running Python methods from R: the v2 contract,
+  reading artifacts, the job lifecycle, environments and backends.
+- `vignette("adapter-authoring")` — writing a v2 adapter: contract
+  fields, output ID modes, column-oriented matrices, JSON outputs,
+  checkpoint resume and environment gates.
+
 ## Jobs survive the R session
 
 `pywork_submit()` defaults to `detach = TRUE`: the Python process is
