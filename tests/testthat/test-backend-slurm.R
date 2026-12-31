@@ -112,3 +112,33 @@ test_that("attached slurm ref reconciles and cancels through the backend", {
     js <- pywork:::.pywork_read_json(file.path(d, "job.json"))
     expect_identical(js$status, "cancelled")
 })
+
+test_that("slurm liveness never probes the local pid space", {
+    skip_on_cran()
+    skip_on_os("windows")
+    fake <- .make_fake_slurm(tempfile("fake-slurm-pid-"))
+    old_path <- Sys.getenv("PATH")
+    old_state <- Sys.getenv("PYWORK_FAKE_STATE")
+    Sys.setenv(PATH = paste(fake$bin, old_path, sep = .Platform$path.sep),
+               PYWORK_FAKE_STATE = fake$state)
+    on.exit(Sys.setenv(PATH = old_path, PYWORK_FAKE_STATE = old_state), add = TRUE)
+
+    d <- tempfile("slurm-pid-"); dir.create(file.path(d, "logs"), recursive = TRUE)
+    # the compute node's child.pid collides with this R process
+    writeLines(as.character(Sys.getpid()), file.path(d, "logs", "child.pid"))
+    js <- list(backend = list(name = "slurm", jobid = "424242"))
+    ref <- list(dir = d, pid = NA_integer_)
+
+    # no squeue, no exit_code: cannot prove the job finished -> conservatively alive
+    unlink(file.path(fake$bin, "squeue"))
+    expect_true(pywork:::.pywork_backend_alive(ref, js))
+    writeLines("0", file.path(d, "logs", "exit_code"))
+    expect_false(pywork:::.pywork_backend_alive(ref, js))
+
+    # squeue exists but reports nothing (job gone): not alive, despite the
+    # colliding live local child.pid
+    writeLines(c("#!/bin/sh", "exit 1"), file.path(fake$bin, "squeue"))
+    Sys.chmod(file.path(fake$bin, "squeue"), "0755")
+    unlink(file.path(d, "logs", "exit_code"))
+    expect_false(pywork:::.pywork_backend_alive(ref, js))
+})

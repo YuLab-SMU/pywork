@@ -110,3 +110,27 @@ test_that("pywork_content_key normalises sparse representations", {
     expect_false(identical(pywork_content_key(t),
                            pywork_content_key(Matrix::rsparsematrix(6, 5, density = 0.4))))
 })
+
+test_that("input store list/gc counts every key of a multi-path input", {
+    skip_on_cran()
+    s <- .make_store(); on.exit(s$restore(), add = TRUE)
+    root <- tempfile("pywork-jobs-"); dir.create(root)
+    old_root <- options(pywork.job_root = root)
+    on.exit(options(old_root), add = TRUE)
+
+    a <- tempfile("inp-a"); writeLines("a", a)
+    b <- tempfile("inp-b"); writeLines("b", b)
+    pa <- pywork_input_commit(a)
+    pb <- pywork_input_commit(b)
+    jd <- pywork_jobdir("multitest")
+    pywork:::.pywork_write_json(file.path(jd, "contract.json"),
+        list(contract_version = 2,
+             inputs = list(multi = list(
+                 path = c("inputs/a.txt", "inputs/b.txt"),
+                 sha256 = c(basename(pa), basename(pb)),
+                 store = c(basename(pa), basename(pb))))))
+    tab <- pywork_input_store_list()
+    expect_equal(tab$n_refs[tab$key == basename(pa)], 1L)
+    expect_equal(tab$n_refs[tab$key == basename(pb)], 1L)
+    expect_identical(pywork_input_store_gc(dry_run = TRUE), character())
+})

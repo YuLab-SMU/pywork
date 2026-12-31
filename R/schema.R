@@ -172,12 +172,13 @@ pywork_validate_manifest <- function(manifest, jobdir,
         } else NULL
     }
 
-    art_dir <- file.path(jobdir, "artifacts")
     # artifact existence for every manifest-declared output
     for (i in seq_along(mouts)) {
         out <- mouts[[i]]
         oname <- out$name %||% paste0("output", i)
-        if (is.null(out$path) || !file.exists(file.path(jobdir, out$path))) {
+        ok <- !is.null(out$path) &&
+            file.exists(.pywork_artifact_fullpath(jobdir, out$path))
+        if (!ok) {
             stop("pywork contract: declared output '", oname,
                  "' artifact missing: ", out$path %||% "<no path>",
                  call. = FALSE)
@@ -197,7 +198,8 @@ pywork_validate_manifest <- function(manifest, jobdir,
                  "are available (inputs/cell_ids.txt missing and ",
                  "input_ids = NULL)", call. = FALSE)
         }
-        ids_path <- file.path(art_dir, id_file)
+        ids_path <- .pywork_artifact_fullpath(jobdir,
+                                              file.path("artifacts", id_file))
         ids_out <- if (file.exists(ids_path)) {
             readLines(ids_path, warn = FALSE)
         } else NULL

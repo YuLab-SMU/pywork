@@ -412,3 +412,109 @@ test_that("v2 supports mixed formats: JSON metadata + parquet input-keyed matrix
     expect_error(pywork_output("artifacts/x.json", ids = "input"),
                  "cannot declare an ID contract")
 })
+
+test_that("v2 rejects undeclared manifest outputs and escaping artifact paths", {
+    skip_on_cran()
+    jd <- tempfile("pwv2-esc-"); dir.create(file.path(jd, "artifacts"),
+                                           recursive = TRUE)
+    writeLines(c("id,v1", "c1,1", "c2,2"), file.path(jd, "artifacts", "out.csv"))
+    writeLines("secret", file.path(dirname(jd), "outside.csv"))
+    ct <- list(contract_version = 2L,
+               outputs = list(out = list(path = "artifacts/out.csv",
+                                         format = "csv", ids = NULL)),
+               input_ids_path = NULL, input_ids_count = NULL,
+               env_verify = list(), spatial = NULL)
+    man <- list(contract_version = 2L,
+                outputs = list(list(name = "out", path = "artifacts/out.csv",
+                                    format = "csv", id_check = NULL)))
+    expect_true(pywork:::.pywork_validate_v2(man, jd, ct))
+    man_extra <- man
+    man_extra$outputs[[2]] <- list(name = "evil", path = "artifacts/out.csv",
+                                   format = "csv", id_check = NULL)
+    expect_error(pywork:::.pywork_validate_v2(man_extra, jd, ct),
+                 "undeclared output")
+    man_esc <- man
+    man_esc$outputs[[1]]$path <- "../outside.csv"
+    ct_esc <- ct
+    ct_esc$outputs$out$path <- "../outside.csv"
+    expect_error(pywork:::.pywork_validate_v2(man_esc, jd, ct_esc),
+                 "escapes the job directory")
+    man_esc2 <- man
+    man_esc2$outputs[[1]]$path <- "../nope.csv"
+    ct_esc2 <- ct
+    ct_esc2$outputs$out$path <- "../nope.csv"
+    expect_error(pywork:::.pywork_validate_v2(man_esc2, jd, ct_esc2),
+                 "escapes the job directory")
+})
+
+test_that("output descriptors are re-validated and id_col is checked", {
+    skip_on_cran()
+    root <- tempfile("pwv2-desc-"); dir.create(file.path(root, "inputs"),
+                                               recursive = TRUE)
+    writeLines("x", file.path(root, "inputs", "x.txt"))
+    bad <- list(path = "a.json", format = "json", ids = "input")
+    class(bad) <- "pywork_output_desc"
+    expect_error(pywork_contract(entry = "mod:run",
+                                 inputs = list(d = "inputs/x.txt"),
+                                 outputs = list(o = bad), root = root),
+                 "cannot declare an ID contract")
+    expect_error(pywork_output("x.csv", ids = "input", id_col = 0),
+                 "positive integer")
+    expect_error(pywork_output("x.csv", ids = "input", id_col = -1),
+                 "positive integer")
+    expect_error(pywork_output("x.csv", ids = "input", id_col = 1.5),
+                 "positive integer")
+    expect_error(pywork_contract(entry = "mod:run",
+                                 inputs = list(d = "inputs/x.txt"),
+                                 outputs = list(o = pywork_output("a.csv")),
+                                 spatial = list(unit = "um"),
+                                 root = root),
+                 "pywork_spatial")
+})
+
+test_that("quoted delimited fields are parsed as one ID", {
+    skip_on_cran()
+    tf <- tempfile(fileext = ".csv")
+    writeLines(c("id,v1,v2", "\"x,y\",1,2", "z,3,4"), tf)
+    expect_identical(pywork:::.pywork_read_id_col(tf, "csv", "id"),
+                     c("x,y", "z"))
+    expect_identical(pywork:::.pywork_file_dims(tf, "csv", "id", "input"),
+                     c(2L, 2L))
+    tf2 <- tempfile(fileext = ".csv")
+    writeLines(c("feature,\"cell,1\",cell2", "g1,1,2"), tf2)
+    expect_identical(pywork:::.pywork_read_col_ids(tf2, "csv"),
+                     c("cell,1", "cell2"))
+})
+
+test_that("checkpoint copy preserves empty subdirectories", {
+    skip_on_cran()
+    prior <- tempfile("prior-"); dir.create(file.path(prior, "empty"),
+                                            recursive = TRUE)
+    writeLines("ckpt", file.path(prior, "model.pt"))
+    jd <- tempfile("pwv2-cp-"); dir.create(file.path(jd, "inputs"),
+                                           recursive = TRUE)
+    writeLines("data", file.path(jd, "inputs", "data.txt"))
+    ct <- pywork_contract(entry = "mod:run",
+                          inputs = list(d = "inputs/data.txt"),
+                          outputs = list(o = pywork_output("a.csv")),
+                          resume_from = prior, root = jd)
+    pywork_contract_write(ct, jd)
+    expect_true(file.exists(file.path(jd, "checkpoints", "model.pt")))
+    expect_true(dir.exists(file.path(jd, "checkpoints", "empty")))
+})
+
+test_that("input_ids_path must exist under the job dir at write time", {
+    skip_on_cran()
+    root <- tempfile("pwv2-ids-"); dir.create(file.path(root, "inputs"),
+                                              recursive = TRUE)
+    writeLines("x", file.path(root, "inputs", "x.txt"))
+    writeLines(c("a", "b"), file.path(root, "ids.txt"))
+    ct <- pywork_contract(entry = "mod:run",
+                          inputs = list(d = "inputs/x.txt"),
+                          outputs = list(o = pywork_output("a.csv")),
+                          input_ids_path = "ids.txt", root = root)
+    jd <- tempfile("pwv2-idsjob-"); dir.create(file.path(jd, "inputs"),
+                                               recursive = TRUE)
+    expect_error(pywork_contract_write(ct, jd),
+                 "input_ids_path 'ids.txt' not found under jobdir")
+})

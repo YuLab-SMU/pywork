@@ -165,17 +165,19 @@ pywork_backends <- function() c("local", "slurm")
     jid <- .pywork_slurm_jobid(ref, js)
     if (is.null(jid) || !nzchar(jid)) return(FALSE)
     if (!nzchar(Sys.which("squeue"))) {
-        return(.pywork_pid_alive(ref$pid) || .pywork_child_alive(ref$dir))
+        # No Slurm client here: the only trustworthy signal is the launcher's
+        # exit_code file, written on the compute node into the shared job dir.
+        # Never probe the local pid space — child.pid belongs to the compute
+        # node and a colliding local pid would be a false positive.
+        return(is.null(.pywork_read_exit_code(ref$dir)))
     }
     out <- suppressWarnings(system2("squeue",
         c("-j", shQuote(jid), "-h", "-o", "%T"),
         stdout = TRUE, stderr = FALSE))
     st <- trimws(paste(out, collapse = ""))
     # An unknown/dead job id makes squeue exit non-zero with empty output:
-    # fall back to the launcher's pid when the job dir is on the same node.
-    if (!nzchar(st)) {
-        return(.pywork_pid_alive(ref$pid) || .pywork_child_alive(ref$dir))
-    }
+    # the job is gone (completed and purged), not alive.
+    if (!nzchar(st)) return(FALSE)
     toupper(st) %in% .pywork_slurm_pending_states
 }
 

@@ -246,9 +246,13 @@ pywork_input_store_list <- function(store = NULL) {
         if (!file.exists(cf)) next
         ct <- .pywork_read_json(cf)
         for (inp in ct$inputs %||% list()) {
-            k <- inp$store %||% inp$sha256
-            if (!is.null(k) && k %in% keys) {
-                refs[[k]] <- c(refs[[k]], basename(d))
+            # inp$store is a vector when an input declares multiple paths
+            # (pywork_input(c(...))); iterate each key individually.
+            ks <- inp$store %||% inp$sha256
+            for (k in as.list(ks)) {
+                if (!is.null(k) && !is.na(k) && k %in% keys) {
+                    refs[[k]] <- c(refs[[k]], basename(d))
+                }
             }
         }
     }

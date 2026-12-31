@@ -90,3 +90,35 @@ test_that("pywork_job_gc returns an empty result when nothing is selected", {
     expect_identical(nrow(empty), 0L)
     expect_true("mode" %in% names(empty))
 })
+
+test_that("job gc/delete tolerate a string \"NA\" pid (Slurm jobs)", {
+    skip_on_cran()
+    g <- .mk_gc_root()
+    d <- g$make("slurm-old", 60, status = "succeeded", pid = NA_integer_)
+    # pywork_submit() writes pid = NA_integer_ for Slurm, which auto_unbox
+    # serialises as the string "NA".
+    js <- pywork:::.pywork_read_json(file.path(d, "job.json"))
+    expect_identical(js$pid, "NA")
+    sel <- pywork_job_gc(root = g$root, keep_last = 0, max_age_days = 30,
+                         dry_run = TRUE)
+    expect_identical(sel$id, "slurm-old")
+    pywork_job_delete(d)
+    expect_false(dir.exists(d))
+})
+
+test_that("deleting a Slurm job never kills a colliding local pid", {
+    skip_on_cran()
+    skip_on_os("windows")
+    root <- tempfile("pywork-slurm-del-"); dir.create(root)
+    d <- file.path(root, "slurm-del"); dir.create(file.path(d, "logs"),
+                                                  recursive = TRUE)
+    pywork:::.pywork_write_json(file.path(d, "job.json"),
+        list(job_id = "slurm-del", status = "running", pid = NA_integer_,
+             backend = list(name = "slurm", jobid = "424242")))
+    # the compute node's child.pid happens to collide with this R process
+    writeLines(as.character(Sys.getpid()), file.path(d, "logs", "child.pid"))
+    # force = TRUE must not signal the local pid that shares the number
+    expect_silent(pywork_job_delete(d, force = TRUE))
+    expect_false(dir.exists(d))
+    expect_true(Sys.getpid() > 0L)
+})

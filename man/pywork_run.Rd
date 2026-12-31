@@ -53,7 +53,8 @@ jobdir and id so [pywork_attach()] can reconnect.}
 }
 \value{
 The [pywork_collect()] result: list with `manifest`, `jobdir`,
-  `artifacts` (named list of resolved paths), `job` (job.json).
+  `artifacts` (named list of resolved paths), `job` (job.json); or the
+  `pywork_job` handle when `wait = FALSE`.
 }
 \description{
 Submits `script` under `env`, waits up to `timeout` seconds, then runs

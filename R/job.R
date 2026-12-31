@@ -109,8 +109,11 @@ pywork_submit <- function(script, args = character(), env = NULL,
 
 #' Job status
 #'
-#' @param job A `pywork_job` handle, or a job directory path / job id
-#'   (character) — the latter reads `job.json` only (no live handle).
+#' @param job A `pywork_job` handle, a `pywork_job_ref`, or a job directory
+#'   path / job id (character). For a character job, status is reconciled
+#'   against the OS like [pywork_attach()] does, so a detached job whose
+#'   process has exited reports its terminal state rather than the stale
+#'   `"running"` snapshot from `job.json`.
 #' @return Character status: "submitted", "running", "succeeded",
 #'   "failed", "cancelled", or "cleanup_incomplete".
 #' @export
@@ -121,11 +124,12 @@ pywork_status <- function(job) {
         return(.pywork_reconcile_ref(job)$status)
     }
     if (is.character(job)) {
-        # job dir or id -> read job.json
+        # job dir or id -> read job.json and reconcile against the OS
         dir <- if (dir.exists(job)) job else file.path(pywork_job_root(), job)
         js <- .pywork_read_json(file.path(dir, "job.json"))
         if (is.null(js)) stop("unknown job: ", job, call. = FALSE)
-        return(js$status %||% "unknown")
+        ref <- .pywork_ref_from_dir(dir, js)
+        return(.pywork_reconcile_ref(ref)$status)
     }
     proc <- job$proc
     js <- .pywork_read_json(file.path(job$dir, "job.json"))
@@ -309,6 +313,10 @@ pywork_collect <- function(job, schema = NULL, input_ids = NULL) {
     dir <- if (is.character(job)) {
         if (dir.exists(job)) job else file.path(pywork_job_root(), job)
     } else job$dir
+    # Reconcile against the OS first: a detached job whose process died still
+    # carries the stale "running" snapshot in job.json, and collect() must
+    # see the terminal state (same rule as pywork_attach()/pywork_status()).
+    pywork_status(job)
     js <- .pywork_read_json(file.path(dir, "job.json"))
     st <- js$status %||% "unknown"
     if (!identical(st, "succeeded")) {
@@ -323,7 +331,7 @@ pywork_collect <- function(job, schema = NULL, input_ids = NULL) {
     # validation above guarantees every declared output has a path that
     # exists under the jobdir
     arts <- lapply(mouts, function(o) {
-        normalizePath(file.path(dir, o$path), mustWork = FALSE)
+        .pywork_artifact_fullpath(dir, o$path)
     })
     names(arts) <- vapply(mouts,
                           function(o) o$name %||% o$path %||% "output",

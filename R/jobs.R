@@ -70,14 +70,23 @@ pywork_job_delete <- function(job, force = FALSE) {
     }
     js <- .pywork_read_json(file.path(dir, "job.json"))
     jid <- js$job_id %||% basename(dir)
-    pid <- js$pid %||% NA_integer_
+    # job.json may store pid as the string "NA" (Slurm backend writes
+    # NA_integer_, which auto_unbox serialises as "NA"); coerce like
+    # pywork_attach() does so .pywork_pid_alive() gets a real integer/NA.
+    pid <- suppressWarnings(as.integer(js$pid %||% NA_integer_))
 
     is_handle <- inherits(job, "pywork_job") &&
         !inherits(job, "pywork_job_ref")
-    alive <- if (is_handle) {
+    has_proc <- is_handle && !is.null(job$proc)
+    ref <- list(dir = dir, pid = pid)
+    alive <- if (has_proc) {
         isTRUE(job$proc$is_alive())
     } else {
-        .pywork_ref_alive(list(dir = dir, pid = pid))
+        # Backend-aware: a Slurm job's liveness comes from squeue/exit_code,
+        # never from probing the compute node's child.pid in the local pid
+        # space (a colliding local pid would be a false positive and could
+        # be killed by force = TRUE).
+        .pywork_backend_alive(ref, js)
     }
     if (alive) {
         if (!isTRUE(force)) {
@@ -85,10 +94,10 @@ pywork_job_delete <- function(job, force = FALSE) {
                  "call pywork_cancel() first or pass force = TRUE",
                  call. = FALSE)
         }
-        if (is_handle) {
+        if (has_proc) {
             job$proc$kill_tree()
         } else {
-            .pywork_signal_ref(list(dir = dir, pid = pid), "KILL")
+            .pywork_backend_cancel(ref, js, "KILL")
         }
         Sys.sleep(0.3)
     }
@@ -141,8 +150,8 @@ pywork_job_gc <- function(root = pywork_job_root(), keep_last = 5L,
     rows <- lapply(dirs, function(d) {
         js <- .pywork_read_json(file.path(d, "job.json"))
         if (is.null(js)) return(NULL)
-        pid <- js$pid %||% NA_integer_
-        alive <- isTRUE(suppressWarnings(.pywork_pid_alive(pid)))
+        pid <- suppressWarnings(as.integer(js$pid %||% NA_integer_))
+        alive <- isTRUE(.pywork_pid_alive(pid))
         st <- js$status %||% "unknown"
         if (alive && identical(st, "running")) st <- "running"
         size <- sum(file.info(list.files(d, recursive = TRUE,

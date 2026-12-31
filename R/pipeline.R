@@ -30,7 +30,8 @@
 #'   (fire-and-forget); the caller drives status/wait/cancel itself.
 #' @param ... Extra args passed to [pywork_submit()] (e.g. `detach`).
 #' @return The [pywork_collect()] result: list with `manifest`, `jobdir`,
-#'   `artifacts` (named list of resolved paths), `job` (job.json).
+#'   `artifacts` (named list of resolved paths), `job` (job.json); or the
+#'   `pywork_job` handle when `wait = FALSE`.
 #' @export
 pywork_run <- function(script, args = character(), env = NULL,
                        params = list(), jobdir = NULL,

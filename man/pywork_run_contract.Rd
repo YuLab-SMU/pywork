@@ -36,7 +36,8 @@ jobdir and id so [pywork_attach()] can reconnect.}
 \item{...}{Extra args passed to [pywork_submit()] (e.g. `detach`).}
 }
 \value{
-[pywork_collect()] result: `list(manifest, jobdir, artifacts, job)`.
+[pywork_collect()] result: `list(manifest, jobdir, artifacts, job)`;
+  or the `pywork_job` handle when `wait = FALSE`.
 }
 \description{
 Writes `contract.json` into `jobdir`, submits the generic pywork runner,

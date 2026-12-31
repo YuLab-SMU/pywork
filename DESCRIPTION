@@ -1,7 +1,7 @@
 Package: pywork
 Type: Package
 Title: Run Heavy Python Analyses from R via File-Based Job Contracts
-Version: 0.1.0.030
+Version: 0.1.0.031
 Authors@R: person("Guangchuang", "Yu", role = c("aut", "cre"), email = "yug@smu.edu.sg")
 Description: Lets R users run Python-only single-cell, spatial-transcriptomics
     and deep-learning methods without leaving R or learning Python. Python is

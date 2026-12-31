@@ -1,3 +1,42 @@
+# pywork 0.1.0.031
+
+* `pywork_job_gc()` and `pywork_job_delete()` no longer crash on Slurm
+  jobs: `job.json` stores `pid` as the string `"NA"` for remote backends,
+  which broke `.pywork_pid_alive()` with `missing value where TRUE/FALSE
+  needed`. The pid is now coerced with `as.integer()` like
+  `pywork_attach()` does.
+* `pywork_input_store_list()` / `pywork_input_store_gc()` no longer fail
+  on contracts with multi-path inputs (`pywork_input(c(...))`): each key
+  in `inputs[[nm]]$store` is now counted individually instead of indexing
+  `refs` with a length>1 vector.
+* `pywork_run_contract()` no longer writes `contract.json` twice (once
+  directly, once inside `pywork_submit_contract()`), halving the
+  checkpoint-copy and input-linking IO for `resume_from` jobs.
+* `pywork_status()` and `pywork_collect()` with a job directory / job id
+  (character) now reconcile against the OS like `pywork_attach()`, instead
+  of returning the stale `"running"` snapshot from `job.json` for a
+  detached job whose process has exited.
+* Slurm liveness no longer probes the local pid space: `child.pid` is a
+  pid on the compute node, so a colliding local pid could keep a finished
+  job "running" forever and `pywork_job_delete(force = TRUE)` could signal
+  an unrelated local process. Without `squeue`, liveness falls back to the
+  launcher's `exit_code` file; an empty `squeue` answer means the job is
+  gone. `pywork_job_delete()` now also handles Slurm handles (`proc = NULL`).
+* Manifest validation rejects outputs the contract does not declare, and
+  artifact paths (including `input_ids_path` and v1 `.ids` files) that
+  escape the job directory.
+* `pywork_contract()` re-validates hand-built `pywork_input_desc` /
+  `pywork_output_desc` objects through their constructors (a json output
+  with an ID contract can no longer bypass the check), and rejects a plain
+  list `spatial` instead of silently dropping it.
+* `pywork_output(id_col = 0)` and other non-positive / non-integer numeric
+  `id_col` values are rejected (they produced out-of-range indices).
+* CSV/TSV ID parsing is quote-aware: a quoted ID containing the separator
+  (`"a,b"`) is read as one ID instead of being split.
+* `pywork_contract_write()` preserves empty subdirectories when copying
+  `resume_from` checkpoints, and reports a missing `input_ids_path` under
+  the job directory instead of failing later in Python.
+
 # pywork 0.1.0.030
 
 * CI: pre-install the package on Windows before `R CMD check` so Quarto's

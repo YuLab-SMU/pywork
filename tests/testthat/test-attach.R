@@ -99,3 +99,22 @@ test_that("detach=FALSE records cleanup semantics in job.json", {
     expect_identical(pywork_wait(job, timeout = 30), "succeeded")
     expect_identical(pywork_status(job), "succeeded")
 })
+
+test_that("status()/collect() on a character job dir reconcile like attach()", {
+    d <- tempfile("pywork-rec-"); dir.create(d, recursive = TRUE)
+    dir.create(file.path(d, "logs"), showWarnings = FALSE)
+    jsonlite::write_json(list(job_id = "rec1", status = "running", pid = 999999),
+                         file.path(d, "job.json"), auto_unbox = TRUE)
+    expect_identical(pywork_status(d), "failed")
+
+    d2 <- tempfile("pywork-rec2-"); dir.create(d2, recursive = TRUE)
+    dir.create(file.path(d2, "logs"), showWarnings = FALSE)
+    jsonlite::write_json(list(job_id = "rec2", status = "running", pid = 999999),
+                         file.path(d2, "job.json"), auto_unbox = TRUE)
+    writeLines("{}", file.path(d2, "manifest.json"))
+    writeLines("0", file.path(d2, "logs", "exit_code"))
+    expect_identical(pywork_status(d2), "succeeded")
+    # collect() reconciles before the status gate: it must not fail with
+    # "is 'running', not 'succeeded'"
+    expect_error(pywork_collect(d2), "manifest missing required field 'job_id'")
+})

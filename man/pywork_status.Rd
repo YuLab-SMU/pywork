@@ -7,8 +7,11 @@
 pywork_status(job)
 }
 \arguments{
-\item{job}{A `pywork_job` handle, or a job directory path / job id
-(character) — the latter reads `job.json` only (no live handle).}
+\item{job}{A `pywork_job` handle, a `pywork_job_ref`, or a job directory
+path / job id (character). For a character job, status is reconciled
+against the OS like [pywork_attach()] does, so a detached job whose
+process has exited reports its terminal state rather than the stale
+`"running"` snapshot from `job.json`.}
 }
 \value{
 Character status: "submitted", "running", "succeeded",
